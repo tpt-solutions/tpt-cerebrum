@@ -1,0 +1,286 @@
+# tpt-cerebrum — Project TODO
+
+Tracking checklist for the full 4-phase roadmap defined in `spec.txt` (v2.0.0). Scope decisions locked in for this checklist, chosen deliberately in favor of fidelity to the spec's original ambition over the small-team pragmatism the sibling `tpt-soma` project chose for an analogous problem: storage is **fully custom-built** — a purpose-made sparse-graph engine (`tpt-cerebrum-connectome-store`) and a purpose-made high-frequency columnar time-series engine (`tpt-cerebrum-tsdb`) — rather than consolidating on the sibling `tpt-keystone-db` project, because Keystone's graph (Plexus) and time-series (Chronos) extensions are unbenchmarked, single-node, and Chronos targets low-frequency metrics, not the millions-of-samples/sec multi-channel electrophysiology this spec requires; volumetric imaging still uses S3-compatible object storage (MinIO) with Zarr/Cloud-Optimized NIfTI, which was never in question. Access control is a **custom** capability-token cryptosystem and hash-chained audit ledger, independent of both `tpt-archon` (confirmed kernel/IPC-scoped, not researcher/data-class-scoped, despite the spec's "built on tpt-archon principles" wording) and Keystone's Mirror. The spec's "zero-knowledge proofs for cognitive data" claim is pursued as **genuine ZK-SNARK circuit work** (not a differential-privacy substitute), run as a **non-blocking parallel R&D track** starting in Phase 0 so it never gates Phase 1 delivery. The Rust/no_std edge-ingestion layer is built as **true no_std, zero-allocation** from Phase 1, on top of `tpt-embedded-core`'s ring-buffer pattern and `tpt-e-node`'s ESP32/RISC-V HAL — the DSP/spike-sorting logic itself is greenfield either way, since no sibling project has it. Frontend is React/TypeScript + deck.gl/Three.js (WebGPU-capable), matching `tpt-soma`'s stack for ecosystem consistency. Carried over from `tpt-soma`'s precedent without separate debate: single Cargo-workspace monorepo; dual Docker Compose + Kubernetes/Helm deployment maintained from day one; the sibling `tpt-workflow` durable-execution engine hosts the Neuro-Pipeline Orchestrator (containerized fMRIPrep/FreeSurfer/MRtrix3/CellRanger); the sibling `tpt-gpu` project's CUDA path is reused for biophysical solvers in Phase 3, with WebGPU deferred since `tpt-gpu` has no WebGPU implementation yet. Because two from-scratch storage engines plus a real ZK-SNARK track is a materially heavier Phase 0/1 scope than `tpt-soma` carried, this is flagged explicitly as the top timeline risk rather than silently descoped back down — see the storage build-vs-buy note below.
+
+---
+
+## Phase 0 — Monorepo Foundational Setup (blocks all of Phase 1)
+
+### Repo & workspace layout
+- [ ] `git init`, `.gitignore` (Rust `target/`, Node `node_modules/`, `.env`, MinIO local volumes, ZK proving-key artifacts)
+- [ ] Cargo workspace root `Cargo.toml` with member crates: `tpt-cerebrum-stream` (no_std edge ingestion), `tpt-cerebrum-dicom` (NIfTI/DICOM/MINC parser), `tpt-cerebrum-connectome-store` (custom graph engine), `tpt-cerebrum-tsdb` (custom high-frequency time-series engine), `tpt-cerebrum-volumetric` (S3/Zarr wrapper), `tpt-cerebrum-core` (data-access layer over the three stores), `tpt-cerebrum-capability`, `tpt-cerebrum-audit`, `tpt-cerebrum-zk` (ZK parallel track), `tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`, `tpt-cerebrum-api` (placeholders added for `tpt-cerebrum-cytos`, `tpt-cerebrum-simulacrum`, `tpt-cerebrum-praxis`, `tpt-cerebrum-pathos`, `tpt-cerebrum-symbiosis` in later phases, matching spec §5's module names exactly)
+- [ ] `rust-toolchain.toml` pin, workspace `rustfmt.toml`, `clippy.toml`, `deny.toml` (cargo-deny for license/advisory scanning — note ZK proof-system crates often pull in unusual license terms, audit these specifically)
+- [ ] `frontend/` package: Vite + React + TypeScript scaffold, deck.gl + Three.js dependencies
+- [ ] `schemas/` directory: shared Arrow schema definitions + Protobuf files for cross-crate/cross-language data contracts, with a documented additive-only versioning policy
+- [ ] `docs/adr/` directory + first ADRs: (1) custom connectome-store + tsdb over `tpt-keystone-db` consolidation, (2) custom capability/audit over `tpt-archon`/Keystone Mirror, (3) genuine ZK-SNARK track (proof-system library choice, non-blocking status) over a differential-privacy substitute, (4) full no_std edge ingestion from Phase 1, (5) dual Compose/Helm deployment, (6) schema evolution policy
+
+### CI / dev tooling
+- [ ] CI pipeline (build/test/lint matrix): Rust workspace (`cargo build`, `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`), no_std-specific CI target check for `tpt-cerebrum-stream` (`cargo build --target thumbv7em-none-eabihf` or the actual target HAL requires, no default features), and frontend (`tsc`, `eslint`, `vitest`/`jest`)
+- [ ] Pre-commit hook config mirroring CI checks locally
+- [ ] Versioning convention decision (workspace-wide vs per-crate) documented in ADR
+
+### Deployment skeletons (dual-path from day one)
+- [ ] `deploy/docker-compose.yml`: `connectome-store` service, `tsdb` service, `minio` (S3-compatible object storage), `api` service placeholder, `frontend` dev service, volumes for each store's data directory
+- [ ] `deploy/docker-compose.override.yml` for local dev conveniences (hot reload, exposed debug ports)
+- [ ] `deploy/helm/tpt-cerebrum/` chart skeleton: `Chart.yaml`, `values.yaml`, templates mirroring compose services 1:1 — must stay genuinely deployable every phase
+- [ ] Secrets strategy for both paths: `.env.example` for Compose; K8s `Secret`/`values-secrets.yaml.example` for Helm
+- [ ] Dockerfiles: multi-stage Rust build (std services), separate no_std cross-compile toolchain image for `tpt-cerebrum-stream` firmware artifacts, frontend static build
+
+### Capability-token cryptosystem (custom build, Phase 1 blocker)
+- [ ] ADR: token design — Ed25519-signed capability tokens with HMAC-chained caveats for attenuation, short expiry + refresh
+- [ ] `tpt-cerebrum-capability` crate: token struct (subject/researcher, resource class, cohort/dataset scope, action, expiry, nonce), issuance API, verification function, attenuation (derive narrower child token without re-signing by root key)
+- [ ] Initial resource/data-class taxonomy (extensible registry) — Phase 1 needs `structural_mri`, `functional_mri`, `dti_tractography`, `eeg_raw`, `ecog_raw`, `neuropixels_raw`
+- [ ] Root signing key lifecycle: dev = local keyfile; abstracted behind a trait so prod can later swap in KMS/HSM
+- [ ] Revocation mechanism (revocation list keyed by nonce, or short TTL + no revocation for v1 — document trade-off)
+- [ ] Unit tests: forged signature rejected, expired token rejected, attenuated token cannot exceed parent scope, revoked token rejected
+- [ ] CLI/admin script to issue a capability token for a named researcher/cohort/data-class
+
+### Audit ledger (custom build, Phase 1 blocker)
+- [ ] `tpt-cerebrum-audit` crate: append-only store with hash-chaining (`row_hash = H(prev_row_hash || event_payload)`)
+- [ ] Audit event schema: actor, resource/data-class, action, subject/cohort scope, timestamp, query fingerprint, outcome — no raw neural signal values in the ledger
+- [ ] Single choke-point write path: audit logging happens inside capability-verification middleware, not scattered per-endpoint
+- [ ] Chain-integrity verification job (recompute and compare hash chain; alert on mismatch)
+- [ ] Compliance report generator (CLI: "show all access to subject/cohort X in date range") — required for IRB/data-use-agreement compliance per spec §6
+
+### Zero-knowledge proof track (genuine ZK-SNARK R&D, non-blocking parallel track)
+- [ ] ADR: proof-system library selection (`arkworks` vs `halo2`) — evaluate proving/verification time and circuit-authoring ergonomics for graph-statistic circuits specifically
+- [ ] `tpt-cerebrum-zk` crate skeleton, isolated from the Phase 1 critical path (no other crate depends on it yet)
+- [ ] First toy circuit: prove a trivial graph statistic (e.g. "this graph has exactly N edges") without revealing the graph's adjacency structure, as a feasibility spike
+- [ ] Document what's actually being proven for the real target use case: correctness of a computed graph-theoretical metric (e.g. modularity, small-worldness) derived from a subject's connectome, without revealing the underlying structural/functional connectivity matrix
+- [ ] Benchmark proving time at realistic macro-scale connectome size (Desikan-Killiany ~68 regions / Schaefer up to ~1000 parcels) — this determines whether the track can graduate into Phase 1's optional verified-export path or needs more runway
+- [ ] Trusted-setup vs. transparent-setup decision (if using a SNARK construction requiring trusted setup, document the ceremony plan; prefer transparent-setup constructions if proving time is acceptable)
+
+### `tpt-cerebrum-core` (shared data-access layer)
+- [ ] Connection pooling + schema/index migration runner for the custom `connectome-store` and `tsdb` engines
+- [ ] Thin query-builder helpers so callers aren't hand-writing raw low-level store calls for common graph traversal / time-range-scan patterns
+- [ ] Object-store client wrapper (MinIO/S3) for raw blob upload/download with checksum-on-write, used by `tpt-cerebrum-dicom` and `tpt-cerebrum-volumetric`
+
+### `tpt-cerebrum-connectome-store` (custom sparse-graph engine, core build)
+- [ ] ADR: on-disk representation for sparse adjacency (CSR/CSC-style vs adjacency-list-with-pointers), informed by the macro-scale-first access pattern (hundreds of nodes in Phase 1, not yet billions of synapses)
+- [ ] Core node/edge model: typed nodes (region, later: column/nucleus, cell, gene) and typed edges (structural tract, functional connectivity, later: synapse) with weight/attribute storage
+- [ ] Basic traversal API (neighbors, k-hop, subgraph extraction) and a minimal query language or query-builder
+- [ ] Native graph-theory primitives needed by Phase 1 (see Phase 1 domain algorithms) implemented directly against the store's internal representation, not bolted on afterward
+- [ ] Correctness test suite against small hand-constructed reference graphs with known metric values
+
+### `tpt-cerebrum-tsdb` (custom high-frequency time-series engine, core build)
+- [ ] ADR: on-disk chunk format for multi-channel high-frequency waveform data (columnar, compressed, channel-major layout), target ingest rate and channel count documented explicitly as a design constraint
+- [ ] Write path: append-only chunked ingest from `tpt-cerebrum-stream`, with configurable flush/compaction policy
+- [ ] Read path: time-range + channel-subset scan API, with a plan for downsampled/aggregate views (so dashboards don't have to scan raw samples)
+- [ ] Compression scheme selection and benchmark (delta encoding / Gorilla-style / domain-specific for physiological waveforms) — document trade-off vs. raw storage cost at target scale
+- [ ] Correctness + throughput test suite: known synthetic waveform round-trips exactly; sustained ingest benchmark at the target sample-rate/channel-count design constraint from the ADR above
+
+---
+
+## Phase 1 — Connectomic & Electrophysiological Wedge (Months 1–6)
+
+Focus: `tpt-cerebrum-nexus` (macro-structure) and `tpt-cerebrum-chronos` (temporal dynamics), per spec §8 Phase 1. This is a heavier Phase 1 than `tpt-soma`'s equivalent, since Phase 0 already carries two from-scratch storage engines plus ZK groundwork — see the storage build-vs-buy note below for the explicit risk callout.
+
+### Ingestion
+- [ ] `tpt-cerebrum-stream`: no_std, zero-allocation real-time parser for BCI/EEG/ECoG/Neuropixels streams, built on `tpt-embedded-core`'s WCET-bounded ring-buffer pattern (`tpt-e-chronos`) and `tpt-e-node`'s ESP32/RISC-V HAL as the target-device foundation
+- [ ] Real-time signal filtering (FIR/IIR) implemented no_std, zero-allocation — greenfield, no reusable prior art in the ecosystem
+- [ ] Edge spike-sorting algorithm (threshold or template-matching based, chosen for no_std feasibility over accuracy-maximizing approaches used offline) — greenfield
+- [ ] Host↔device wire protocol for buffered chunk transfer, evaluate reusing `tpt-e-link`'s transport-agnostic postcard/serde framing rather than inventing a new one
+- [ ] `tpt-cerebrum-dicom`: NIfTI/DICOM/MINC parser, metadata extraction, spatial-coordinate normalization to MNI152
+- [ ] Upload/ingest endpoint with validation + quarantine for malformed files
+- [ ] Golden-file tests using public reference data: OpenNeuro/HCP DTI+fMRI sample, a public EEG or ECoG corpus (e.g. TUH EEG, a public Neuropixels dataset)
+
+### Storage & schema
+- [ ] `tpt-cerebrum-connectome-store` schema: region nodes from Desikan-Killiany and Schaefer atlases, structural edges (DTI-derived, weighted by tract strength + myelin integrity proxy), functional edges (resting-state/task fMRI connectivity) — first real data populating the Phase 0 engine
+- [ ] `tpt-cerebrum-tsdb` schema: channel metadata (montage, sample rate, units), raw waveform chunks keyed by subject/session/channel/time-range
+- [ ] `tpt-cerebrum-volumetric`: MinIO bucket layout for raw NIfTI/DICOM + Zarr-chunked derivative volumes, checksum-on-write
+- [ ] `tpt-cerebrum-core` relational tables: `subjects`, `sessions`, `cohorts`, `cohort_membership`, `data_class_registry`
+- [ ] Dev backup/restore scripts for both custom stores + MinIO bucket
+
+### Domain algorithms (`tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`)
+- [ ] DTI/HARDI tractography pipeline (orchestrate MRtrix3 via container rather than reimplementing) + bundle segmentation
+- [ ] Resting-state and task-based fMRI functional connectivity matrix computation, dynamic functional connectivity (sliding-window)
+- [ ] Graph-theory metrics engine built directly on `tpt-cerebrum-connectome-store`: small-worldness, modularity, rich-club coefficient
+- [ ] GPU-accelerated spike sorting (offline/high-accuracy variant, distinct from the edge algorithm — this one can use full accuracy since it's not WCET-bounded)
+- [ ] LFP spectral analysis, event-related potential (ERP) extraction
+- [ ] Unit tests for graph-theory metrics against known reference graphs with published metric values
+
+### Security integration
+- [ ] Wire capability check + audit write into every nexus/chronos query endpoint
+- [ ] IRB documentation package describing the capability/audit mechanism (non-code deliverable, required before any real patient/subject data flows — Phase 1 validation itself can proceed on public/open-consent datasets without it)
+- [ ] ZK track: first real proof target (a graph-theoretic metric from the domain algorithms above) integrated as an *optional* verified-export code path — not required for the standard query path, explicitly non-blocking per the Phase 0 ADR
+- [ ] Internal threat-model review + basic self-pen-test checklist before any real subject data onboarding
+
+### Frontend/API
+- [ ] Minimal API for the frontend (capability token as bearer credential)
+- [ ] React/TS + Three.js/WebGPU: interactive 3D tractography + surface-based cortical map viewer
+- [ ] React/TS + deck.gl canvas viewer for multi-channel electrophysiology time-series (must render without lag at realistic channel counts/sample rates per spec §4)
+- [ ] Simple admin-issued token flow for researcher login (SSO/OAuth deferred)
+
+### Testing/validation
+- [ ] Unit test coverage targets for stream/dicom/connectome-store/tsdb/nexus/chronos crates
+- [ ] End-to-end integration test: raw EEG/ECoG file → edge-parsed → stored in `tpt-cerebrum-tsdb` → queryable via API; raw DTI/fMRI → parsed → tractography → stored in `tpt-cerebrum-connectome-store` → graph metrics queryable
+- [ ] `tpt-cerebrum-tsdb` load test at the Phase 0 ADR's target ingest rate/channel count — this is the single highest-risk performance validation in the whole roadmap given no existing engine was proven at this scale
+- [ ] `tpt-cerebrum-connectome-store` correctness test at macro-scale (hundreds of nodes, thousands of edges)
+- [ ] Security tests: unauthorized query rejected + logged; tampered audit chain detected; forged/expired capability token rejected
+- [ ] Pilot researcher onboarding runbook + rollback plan (public-dataset pilot first)
+
+### Deployment
+- [ ] Docker Compose fully wired for Phase 1 stack (connectome-store, tsdb, minio, api, frontend)
+- [ ] Helm chart validated against Phase 1 stack on kind/minikube
+- [ ] Structured logging + Prometheus metrics endpoint + scheduled audit-integrity check job
+
+---
+
+## Phase 2 — Micro-Scale & Spatial Expansion (Months 7–12)
+
+Focus: `tpt-cerebrum-cytos`, per spec §8 Phase 2 — descoped to a realistic slice (see Descoping table): scRNA-seq/snRNA-seq + spatial transcriptomics first, mesoscale light-sheet imaging deferred within the same module label.
+
+### Ingestion
+- [ ] AnnData/`.h5ad` parser for 10x Genomics CellRanger scRNA-seq/snRNA-seq output
+- [ ] Spatial transcriptomics ingestion: 10x Visium and MERFISH formats
+- [ ] `tpt-cerebrum-harmonize` (new small crate or module): deterministic mapping table for gene symbols (HGNC), cell-type ontology terms
+
+### Storage & schema
+- [ ] `tpt-cerebrum-connectome-store` extended toward micro-scale: neuron/glial-cell nodes, synapse edges (weighted by neurotransmitter type, receptor density, plasticity state) for the subset of circuits actually needed by active analyses — **first real test of the custom graph engine's scale ceiling; treat as an explicit risk checkpoint, revisit the Phase 0 on-disk representation ADR if traversal/write performance degrades**
+- [ ] Table/schema for scRNA-seq expression matrices (sparse storage — benchmark row-per-count vs. Parquet-in-object-store + pointer-row pattern before committing)
+- [ ] Spatial transcriptomics coordinate storage, mapped onto the 3D anatomical atlas coordinate system established in Phase 1's DICOM normalization
+
+### Domain algorithms (`tpt-cerebrum-cytos`)
+- [ ] scRNA-seq preprocessing orchestrated through a containerized Scanpy script (normalization, PCA, UMAP, Leiden clustering) — not reimplemented in Rust; formal `tpt-workflow` orchestration for this and later pipeline steps
+- [ ] Ingest Scanpy's output (UMAP coordinates + cluster labels) into `tpt-cerebrum-core`, keyed by subject/sample/cell ID
+- [ ] Spatial transcriptomics visualization pipeline mapped onto 3D anatomical atlases
+- [ ] Minimal cross-scale query: join a Phase 1 macro-scale region node to Phase 2 cell-type/gene-expression data for that region, proving the MSCG "cross-scale query" concept (spec §3) without the full 10-year proteopathy-diffusion example yet
+
+### Security integration
+- [ ] New data classes: `scrna_seq`, `spatial_transcriptomics`
+- [ ] Capability/audit wired into every cytos query endpoint
+
+### Frontend/API
+- [ ] 3D spatial viewer extending the Phase 1 Three.js/deck.gl frontend for spatial transcriptomics + UMAP cluster views
+- [ ] API extended for cytos queries
+
+### Testing/validation
+- [ ] Golden-file tests: public 10x PBMC AnnData sample, public Visium/MERFISH sample dataset
+- [ ] Cross-scale join correctness test (Phase 1 region + Phase 2 cell data)
+- [ ] `tpt-cerebrum-connectome-store` micro-scale load test — direct follow-up to the Phase 0/1 risk checkpoint above
+
+### Deployment
+- [ ] Docker Compose/Helm updated for Phase 2 ingestion services
+
+---
+
+## Phase 3 — Theoretical & Behavioral Core (Months 13–18)
+
+Focus: `tpt-cerebrum-simulacrum` and `tpt-cerebrum-praxis`, per spec §8 Phase 3.
+
+### Domain algorithms (`tpt-cerebrum-simulacrum`)
+- [ ] Biophysical spiking-network solvers (Hodgkin-Huxley, Izhikevich) built atop the sibling `tpt-gpu` project's existing CUDA runtime path (`tptr-core`) — WebGPU path deferred, see Descoping table
+- [ ] Differentiable-programming bridge (PyTorch/JAX-style parameter fitting against empirical data via gradient descent) — evaluate whether `tpt-gpu`'s own framework backends can host this before building a separate bridge
+- [ ] Neural mass / mean-field models bridging micro-scale spiking (Phase 2 connectome) to macro-scale fMRI/EEG signals (Phase 1 chronos data)
+- [ ] Predictive-coding and reinforcement-learning framework scaffolding for testing theoretical brain-function models
+- [ ] Numerical-stability handling for stiff ODEs (adaptive-step solvers; scope exact/rational arithmetic narrowly to specific deterministic action-potential-threshold calculations only, not the general solver — see Descoping table)
+
+### Domain algorithms (`tpt-cerebrum-praxis`)
+- [ ] Behavioral tracking ingestion: DeepLabCut video tracking, eye-tracking, motion capture — time-locked precisely to `tpt-cerebrum-tsdb` neural recordings
+- [ ] Psychometrics/cognitive-testing longitudinal tracking + drift-diffusion decision-making models
+- [ ] Neural decoding pipelines: cognitive state, memory retrieval, motor intent from neural activity patterns
+
+### Storage & schema
+- [ ] Schema for simulation run metadata, parameter sets, calibration targets
+- [ ] Simulation outputs stored in `tpt-cerebrum-tsdb` (trajectories) and `tpt-cerebrum-connectome-store` (which nodes/edges a simulation touched)
+- [ ] Behavioral/psychometric data schema, time-locked join keys against `tpt-cerebrum-tsdb` session data
+
+### Security integration
+- [ ] New data classes: `simulation_output`, `behavioral_tracking`, `psychometric`
+- [ ] ZK track extended: evaluate proof types for simulation-derived aggregate outputs
+
+### Frontend/API
+- [ ] Simulation configuration UI + results visualization (trajectory plots, parameter sensitivity views)
+- [ ] Behavioral/psychometric dashboard views, time-locked against neural data viewers from Phase 1
+
+### Testing/validation
+- [ ] Solver correctness tests against known analytical/published reference solutions
+- [ ] Neural mass model validation: does it actually bridge Phase 2 micro-scale data to Phase 1 macro-scale signals in a way that matches held-out empirical data
+- [ ] Neural decoding pipeline accuracy validation against held-out labeled data
+
+---
+
+## Phase 4 — Translational Pathology & Neurotechnology (Months 19–24+)
+
+Focus: `tpt-cerebrum-pathos` and `tpt-cerebrum-symbiosis`, per spec §8 Phase 4.
+
+### Domain modules (`tpt-cerebrum-pathos`)
+- [ ] Neurodegeneration (Longevity): proteopathy diffusion models (tau/amyloid spread across the connectome, using the graph engine's traversal API), BrainAGE calculators, longitudinal fluid-biomarker tracking
+- [ ] Neuro-Oncology (Cancer): tumor infiltration mapping (white-matter disruption via gliomas), Blood-Brain Barrier permeability modeling, tumor-microenvironment spatial analysis (building on Phase 2's spatial transcriptomics work)
+- [ ] Neuro-Metabolic (Diabetes): cerebral glucose metabolic rate mapping via FDG-PET ("Type 3 Diabetes" / cerebral insulin resistance), neurovascular uncoupling modeling
+- [ ] Neuro-Psychiatric: circuit-level dysfunction modules for schizophrenia, autism, depression, epilepsy
+
+### Domain modules (`tpt-cerebrum-symbiosis`)
+- [ ] Real-time, low-latency BCI decoding: neural spikes/ECoG → kinematic trajectories for robotic arms/cursors, built on Phase 1's edge stream infrastructure and Phase 3's neural decoding pipelines
+- [ ] Neuromodulation electric-field simulation: DBS, TMS, tDCS, based on patient-specific anatomy (Phase 1 DICOM/MRI ingestion)
+- [ ] Neuroprosthetics: bidirectional sensory-restoration modeling (cochlear/retinal implants)
+
+### Ontological/cross-scale consolidation
+- [ ] Consolidate Phase 1–3 entities plus the additional macro/micro nodes actually needed by pathos/symbiosis algorithms (not exhaustive whole-brain modeling — see Descoping table) into a unified MSCG topology
+- [ ] Full cross-scale query capability matching spec §3's worked example (tau accumulation at Layer 1 → synaptic pruning → structural connectivity decrease at Layer 3 over simulated time)
+
+### `tpt-soma` interoperability
+- [ ] Define the scoped `tpt-soma` interop API surface: systemic metabolic/inflammatory data query bridge (per spec §7/§9's Type-3-Diabetes worked example), as an explicit two-way integration point rather than the open-ended "aspirational, out of scope" framing `tpt-soma`'s own TODO used for the reverse direction
+- [ ] Capability-token cross-recognition (or a documented federation boundary) between `tpt-cerebrum` and `tpt-soma`'s access-control systems if/when both are live
+
+### Federated neuro-learning
+- [ ] Package core ingest+sim stack for on-prem deployment reusing the Helm chart maintained since Phase 0
+- [ ] Encrypted model-weight-update return protocol, capability-scoped
+- [ ] Pilot with a single friendly partner site rather than building a general federation framework (see Descoping table)
+
+### Security
+- [ ] Extend capability engine to express graph-traversal-scoped access (e.g. "read a subject's tau-diffusion node but not the raw underlying imaging")
+- [ ] Cryptographic de-identification (defacing) pipeline for structural MRIs at the ingestion layer, preserving cortical surface for analysis
+- [ ] ZK track: extend proof types to cover cross-domain/pathos-derived outputs if the Phase 1/3 checkpoints showed the track is production-viable at this point; otherwise document what shipped vs. what remains research-stage
+- [ ] Federated audit-ledger reconciliation: local-site ledgers plus consistency proofs against the central ledger
+
+### Testing/validation
+- [ ] End-to-end MSCG cross-scale query test replicating the spec §3 tau-diffusion example
+- [ ] Full-stack load/performance test at target scale
+- [ ] Real subject-data onboarding runbook, informed by Phase 1's public-dataset pilot runbook
+
+---
+
+## Cross-phase dependencies
+
+1. **Capability engine + audit ledger (Phase 0)** underpin every later phase's security — each phase *extends* the data-class taxonomy and audit coverage, never rebuilds the core crypto/ledger.
+2. **`tpt-cerebrum-connectome-store` and `tpt-cerebrum-tsdb` (Phase 0/1)** must stand up correctly early: both are from-scratch engines, and a costly re-platform mid-roadmap is the single biggest schedule risk. The Phase 1 load test and Phase 2 micro-scale checkpoint are the two points where this gets validated for real, not assumed.
+3. **The ZK track (Phase 0)** graduates in stages: toy circuit (Phase 0) → real graph-metric proof as an optional path (Phase 1) → extended proof types as new query classes appear (Phase 3 simulation outputs, Phase 4 cross-domain outputs). It never blocks a phase's core deliverable; each phase just checks whether the track is ready to graduate further.
+4. **Phase 1's DICOM/MNI152 normalization** is direct scaffolding for Phase 4's patient-specific DBS/TMS/tDCS electric-field modeling.
+5. **Phase 1's macro-scale connectome graph** is extended, not replaced, by Phase 2's micro-scale nodes/edges and Phase 4's pathos-diffusion modeling — same engine, same traversal API, growing scope.
+6. **Phase 1's Scanpy/container-orchestration pattern** (Phase 2) generalizes into `tpt-workflow`-hosted pipeline orchestration reused across Phase 2/3/4 (imaging pipelines, simulation batch jobs).
+7. **Phase 1's chronos ingestion + edge stream infrastructure** is reused directly by Phase 4's real-time BCI decoding (`tpt-cerebrum-symbiosis`) — the edge no_std parser built for research ingestion becomes the same low-latency path a BCI decoding loop needs.
+8. **Phase 3's neural mass / mean-field models** bridging micro-to-macro scale depend on both Phase 1 (macro fMRI/EEG) and Phase 2 (micro connectome) data actually existing and being queryable together.
+9. **Docker Compose + Helm parity maintained every phase** — Phase 4's federated pilot deployment is literally "run the same Helm chart at a partner site," so keeping it genuinely deployable from Phase 0 onward pays off directly in Phase 4.
+
+## Storage build-vs-buy note
+
+In contrast to `tpt-soma`, which consolidated all storage onto the sibling `tpt-keystone-db` project (a single Postgres-wire-compatible engine with graph/time-series/document extensions), `tpt-cerebrum` builds two custom storage engines from scratch: `tpt-cerebrum-connectome-store` and `tpt-cerebrum-tsdb`. This was a deliberate choice, made after confirming Keystone's Plexus (graph) and Chronos (time-series) extensions are unbenchmarked, single-node components — Keystone's own README states "no benchmark harness (every throughput/latency figure in the specs is unverified)" — and that Chronos specifically targets low-frequency metric/IoT workloads (its own design doc frames it as an "InfluxDB Killer" for scalar metrics), nowhere near the millions-of-samples/sec multi-channel electrophysiology `tpt-cerebrum-tsdb` needs to handle. Given that gap, reusing Keystone would have meant discovering the mismatch mid-Phase-1 rather than avoiding it up front.
+
+The trade-off, tracked explicitly: building two production-grade storage engines is each its own multi-phase systems project in the literature (time-series databases and graph databases are both well-studied hard problems), and doing both simultaneously in Phase 0/1 is a materially heavier lift than `tpt-soma` took on for the equivalent phase. This is the single highest-risk item in the whole roadmap — the Phase 1 `tpt-cerebrum-tsdb` load test and the Phase 2 `tpt-cerebrum-connectome-store` micro-scale checkpoint (cross-phase dependency #2 above) are the two places this risk gets tested for real, and either one failing is grounds to revisit this ADR rather than push forward on a broken foundation.
+
+## Descoping decisions (pragmatic substitutes for what wasn't already locked in as full-fidelity)
+
+| Spec ambition | Why it's unrealistic to build as literally specified | Pragmatic substitute |
+|---|---|---|
+| Full `cytos` scope in Phase 2 (scRNA-seq, spatial transcriptomics, mesoscale light-sheet imaging, all at once) | Each is its own multi-month workstream on top of an already-heavy Phase 0/1 | Narrow Phase 2 to scRNA-seq/snRNA-seq (10x/AnnData) + spatial transcriptomics (Visium/MERFISH); mesoscale light-sheet imaging stays under the `cytos` label, picked up once the narrower slice ships |
+| Reimplementing fMRIPrep/FreeSurfer/MRtrix3/CellRanger pipeline logic natively | Reinventing peer-reviewed, validated neuroimaging/bioinformatics pipelines is high validation risk and slow for any team size | Orchestrate the established tools via containers through the sibling `tpt-workflow` durable-execution engine; Rust layer handles orchestration, storage, and security only |
+| GPU acceleration via "WebGPU or CUDA" simultaneously from Phase 3 | The sibling `tpt-gpu` project has a mature CUDA path but no WebGPU implementation; building a parallel WebGPU path from scratch competes for the same bandwidth as the biophysical solver work itself | Build Phase 3 solvers on `tpt-gpu`'s existing CUDA runtime; revisit WebGPU once `tpt-gpu` has a WebGPU backend or once browser-native simulation becomes an actual product requirement |
+| Full automated federated neuro-learning (auto-deploy to partner infra, automated encrypted weight return) | A generalized federation framework is a multi-year systems project on its own, on top of everything else in Phase 4 | Deferred to Phase 4 as a single manually-orchestrated pilot deployment of the existing Helm chart at one partner site |
+| Full whole-brain micro-scale connectome (every neuron/synapse) modeled from the moment Phase 2 starts | No consuming algorithm needs the full micro-connectome until deep into Phase 4's cross-talk modeling; attempting it early is exactly the scale risk flagged in the storage build-vs-buy note | Model only the circuits/regions the active phase's domain algorithms actually consume; expand `tpt-cerebrum-connectome-store`'s micro-scale coverage incrementally, gated by the Phase 2 risk checkpoint |
+| Exact rational arithmetic across the whole stiff-ODE solver | Performance-prohibitive for general large-scale spiking-network simulation; most published biophysical models are already floating-point | Scope exact/rational arithmetic narrowly to specific deterministic, threshold-sensitive calculations only (action-potential initiation); general solver stays adaptive-step floating point |
+| `tpt-soma` integration built out in full during Phase 4 | `tpt-soma` is itself still pre-implementation (spec.txt + TODO.md only, per its own repo state) as of this writing — building a deep bidirectional integration against a project that may not have shipped yet is premature | Define and build the scoped interop API surface described in Phase 4 above; treat full bidirectional depth as dependent on `tpt-soma`'s own progress, not a fixed Phase 4 deliverable date |
+
+## Critical first files
+
+These are the first files to create — everything else in the roadmap depends on them:
+
+- `Cargo.toml` — workspace root, defines crate boundaries for the whole monorepo
+- `crates/tpt-cerebrum-capability/src/lib.rs` — custom capability-token cryptosystem (Phase 1 blocker, used by every later phase)
+- `crates/tpt-cerebrum-audit/src/lib.rs` — append-only hash-chained audit ledger (Phase 1 blocker)
+- `crates/tpt-cerebrum-connectome-store/src/lib.rs` — custom sparse-graph engine core (Phase 1 blocker, highest-risk custom-build item)
+- `crates/tpt-cerebrum-tsdb/src/lib.rs` — custom high-frequency time-series engine core (Phase 1 blocker, highest-risk custom-build item)
+- `crates/tpt-cerebrum-core/src/lib.rs` — shared data-access layer every domain crate depends on
+- `crates/tpt-cerebrum-stream/src/lib.rs` — no_std zero-alloc edge ingestion parser
+- `deploy/docker-compose.yml` and `deploy/helm/tpt-cerebrum/` — dual deployment path, kept in parity every phase, culminating in Phase 4's federated pilot deployment
+- `schemas/` — shared Arrow/Protobuf schema definitions establishing data-contract conventions every ingest/storage/API component depends on

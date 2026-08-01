@@ -1,0 +1,39 @@
+# Rust
+target/
+**/*.rs.bk
+*.pdb
+
+# Node / frontend
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!deploy/**/*.example
+
+# Local data volumes
+data/
+deploy/minio-data/
+deploy/connectome-store-data/
+deploy/tsdb-data/
+
+# ZK proving/verifying key artifacts (regenerated, not committed)
+*.pk
+*.vk
+*.srs
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

@@ -1,0 +1,113 @@
+tpt-cerebrum: System Design Document (SDD)
+Version: 2.0.0
+Status: Draft / Architecture Proposal
+Domain: Computational Neuroscience, Neuroinformatics, Connectomics, Neuro-Clinical Research
+Target Audience: Neuroscientists, Computational Modelers, Neurologists, BCI (Brain-Computer Interface) Engineers
+1. Executive Summary
+tpt-cerebrum is a first-principles, multi-scale computational platform for modeling the central nervous system. The brain is the most complex structure in the known universe, yet neuroscience data remains deeply fragmented across spatial scales (from ion channels to whole-brain networks) and temporal scales (from millisecond action potentials to decades of cognitive decline).
+tpt-cerebrum unifies electrophysiology, neuroimaging, connectomics, molecular neurobiology, and behavioral tracking into a single, mathematically rigorous "Digital Brain" environment. Rather than being siloed by specific pathologies, the platform is architected around the fundamental scales and methodologies of neuroscience. Crucially, it provides a unified framework to study the neurological manifestations of systemic diseases—specifically neurodegeneration (Longevity), neuro-oncology (Cancer), and neuro-metabolic dysfunction (Diabetes/Type 3 Diabetes)—by grounding disease research in the fundamental, healthy baseline data of the entire brain.
+2. Core Philosophy & First Principles
+Multi-Scale Isomorphism: The brain cannot be understood at a single scale. tpt-cerebrum enforces mathematical consistency across scales. The biophysical properties of a single ion channel (nanometers/milliseconds) must mathematically constrain the hemodynamic response measured in an fMRI BOLD signal (centimeters/seconds).
+Numerical Stability in Stiff Systems: Neural dynamics (e.g., Hodgkin-Huxley models) are governed by "stiff" ordinary differential equations (ODEs). Standard floating-point solvers often introduce non-physical artifacts or numerical instability. tpt-cerebrum utilizes verified, adaptive-step solvers and exact rational arithmetic for critical threshold calculations (e.g., action potential initiation).
+Structure Dictates Function: Functional dynamics (EEG/fMRI) are entirely constrained by structural connectivity (white matter tracts/synapses). The platform treats the structural connectome as the immutable "hardware" and neural dynamics as the "software" running on it.
+Neurorights & Cognitive Privacy: Brain data (especially EEG/ECoG) is the ultimate Protected Health Information (PHI). It can reveal biometric identity, cognitive states, and pre-symptomatic disease. tpt-cerebrum implements zero-knowledge proofs for cognitive data, ensuring researchers can analyze network dynamics without ever reconstructing the raw, identifiable neural signatures.
+3. The "Whole Brain" Conceptual Model: The Multi-Scale Connectomic Graph (MSCG)
+To model the brain, tpt-cerebrum uses a hierarchical, multi-layered graph structure that serves as the universal data model across all modules.
+Layer 1: The Micro-Scale (Cellular/Synaptic):
+Nodes: Individual neurons, glial cells (astrocytes, microglia).
+Edges: Synapses (weighted by neurotransmitter type, receptor density, and plasticity state).
+Layer 2: The Meso-Scale (Columns/Circuits):
+Nodes: Cortical columns, nuclei (e.g., Substantia Nigra, Hippocampus).
+Edges: Local microcircuits and intra-regional projections.
+Layer 3: The Macro-Scale (Regions/Networks):
+Nodes: Anatomical regions (based on Desikan-Killiany or Schaefer atlases).
+Edges: White matter tracts (derived from Diffusion Tensor Imaging - DTI), weighted by structural connectivity strength and myelin integrity.
+The Cross-Scale Engine: The MSCG allows researchers to run cross-scale queries. For example: "Simulate how the accumulation of misfolded tau protein at the Micro-Scale (Layer 1) alters synaptic pruning by microglia, leading to a measurable decrease in structural connectivity (Layer 3) in the Default Mode Network over a simulated 10-year period."
+4. System Architecture
+Layer 1: The Neuro-Ingestion Edge (Rust / no_std)
+Function: Handles high-bandwidth, real-time, and massive static data ingestion.
+Components:
+tpt-cerebrum-stream: A no_std, zero-allocation parser for real-time Brain-Computer Interface (BCI) data, high-density EEG, and intracranial ECoG. It processes spike-sorting and signal filtering at the edge before data ever hits the main database.
+tpt-cerebrum-dicom: High-performance parser for neuroimaging (NIfTI, DICOM, MINC) formats, extracting metadata and normalizing spatial coordinates to standard stereotaxic spaces (MNI152).
+Layer 2: The Cerebral Core (Storage & State)
+The Connectome Store (Topology): A specialized graph database optimized for massive, sparse adjacency matrices (representing the structural and functional connectome).
+The Neuro-Time-Series Store (Dynamics): A columnar database optimized for high-frequency electrophysiology (storing millions of samples per second across hundreds of channels) and longitudinal clinical cognitive scores.
+The Volumetric & Spatial Store (Imaging): S3-compatible object storage for 3D/4D neuroimaging data (fMRI, PET, spatial transcriptomics), utilizing chunked, compressed formats (like Zarr or Cloud-Optimized NIfTI) for rapid sub-volume streaming.
+Layer 3: The Simulation & Analytics Engine
+Biophysical Solvers: Rust-native implementations of conductance-based neural models optimized for GPU acceleration (via WebGPU or CUDA) to simulate large-scale neural masses.
+Differentiable Brain Modeling: Integration of differentiable programming (similar to PyTorch/JAX) to allow researchers to optimize biophysical model parameters against actual empirical data using gradient descent.
+Neuro-Pipeline Orchestrator: Containerized execution of standard neuroimaging and bioinformatics pipelines (fMRIPrep, FreeSurfer, MRtrix3, CellRanger) ensuring absolute reproducibility.
+Layer 4: The Researcher Interface
+Neuro-Web Frontend: A WebGL/WebGPU-powered interface for rendering interactive 3D brain models, tractography, and surface-based cortical maps.
+Signal & Spatial Workbench: High-performance, canvas-based viewers for time-series electrophysiology data and spatial transcriptomics, capable of rendering millions of data points without browser lag.
+5. Domain Modules (The Neuroscience Scales)
+Rather than being siloed by disease, tpt-cerebrum is organized by the spatial scale, temporal scale, and methodology of brain research.
+A. tpt-cerebrum-nexus (Connectomics & Network Topology)
+The macro-scale: The brain’s wiring diagram, from white matter tracts to functional networks.
+Structural Connectomics: Ingestion and analysis of DTI/HARDI. Tools for tractography, bundle segmentation, and quantifying white matter integrity.
+Functional Connectomics: Analysis of resting-state and task-based fMRI to compute functional connectivity matrices and dynamic functional connectivity.
+Graph Theory Engine: Built-in computation of topological metrics (small-worldness, modularity, rich-club coefficient) to quantify network efficiency and vulnerability.
+B. tpt-cerebrum-cytos (Cellular, Molecular & Spatial Biology)
+The micro-scale: Understanding the brain at the level of individual cells, genes, and local tissue architecture.
+Single-Cell/Nucleus Transcriptomics: Pipelines for processing scRNA-seq and snRNA-seq data to classify novel cell types and states in the human brain.
+Spatial Transcriptomics: Visualization and analysis of high-resolution spatial gene expression data (10x Visium, MERFISH) mapped directly onto 3D anatomical brain atlases.
+Mesoscale Imaging: Tools for analyzing whole-brain clearing techniques and light-sheet microscopy.
+C. tpt-cerebrum-chronos (Electrophysiology & Temporal Dynamics)
+The millisecond scale: Capturing the real-time electrical and chemical dynamics of neural circuits.
+High-Density Electrophysiology: Ingestion and processing of data from Neuropixels probes, multi-electrode arrays (MEAs), and patch-clamp rigs.
+Spike Sorting & LFP Analysis: GPU-accelerated spike sorting algorithms, local field potential (LFP) spectral analysis, and event-related potential (ERP) extraction.
+Oscillatory Dynamics: Advanced tools for analyzing cross-frequency coupling, neural synchrony, and information flow.
+D. tpt-cerebrum-praxis (Systems, Cognition & Behavior)
+The output scale: Bridging the gap between internal neural states and observable behavior.
+Behavioral Tracking: Integration of high-speed video tracking (DeepLabCut), eye-tracking, and motion capture data, time-locked precisely to neural recordings.
+Psychometrics & Cognitive Testing: Digital tracking of longitudinal cognitive assessments and decision-making models (e.g., drift-diffusion modeling).
+Neural Decoding: Machine learning pipelines to decode cognitive states, memory retrieval, or motor intent directly from neural activity patterns.
+E. tpt-cerebrum-simulacrum (Computational & Biophysical Modeling)
+The theoretical core: Creating mathematically rigorous in-silico models of neural computation.
+Biophysical Spiking Networks: High-performance, GPU-accelerated solvers for conductance-based models (Hodgkin-Huxley, Izhikevich) simulating millions of neurons.
+Neural Mass & Mean-Field Models: Simulating the macroscopic dynamics of brain regions to bridge the gap between micro-scale spiking and macro-scale fMRI/EEG signals.
+Predictive Coding & RL Frameworks: Built-in architectures for testing theoretical frameworks of brain function, such as active inference and reinforcement learning models.
+F. tpt-cerebrum-pathos (Translational Neuropathology)
+The disease scale: This is where your original three pillars (Longevity, Cancer, Diabetes) live, alongside other major neurological conditions.
+Neurodegeneration (Longevity): Proteopathy diffusion models (simulating the spread of Tau and Amyloid across the connectome), BrainAGE calculators, and longitudinal tracking of fluid biomarkers.
+Neuro-Oncology (Cancer): Tumor infiltration mapping (how gliomas disrupt white matter), Blood-Brain Barrier (BBB) permeability modeling, and spatial analysis of the unique brain tumor microenvironment.
+Neuro-Metabolic (Diabetes): Mapping cerebral metabolic rates of glucose (via FDG-PET) to study "Type 3 Diabetes" (cerebral insulin resistance), and modeling neurovascular uncoupling.
+Neuro-Psychiatric: Tools for studying the circuit-level dysfunctions in schizophrenia, autism, depression, and epilepsy.
+G. tpt-cerebrum-symbiosis (Brain-Computer Interfaces & Neurotechnology)
+The translational/technological scale: Interfacing the biological brain with external systems.
+Neural Decoding for BCI: Real-time, low-latency pipelines for translating neural spikes or ECoG into kinematic trajectories for robotic arms or computer cursors.
+Neuromodulation Modeling: Simulating the electric fields generated by Deep Brain Stimulation (DBS), Transcranial Magnetic Stimulation (TMS), or Transcranial Direct Current Stimulation (tDCS) based on patient-specific MRI anatomy.
+Neuroprosthetics: Modeling the bidirectional flow of information for sensory restoration (e.g., cochlear or retinal implants).
+6. Security, Privacy, and "Neurorights"
+Brain data introduces unique privacy risks. A person's neural signatures are as unique as a fingerprint, and emerging BCI tech makes this data highly sensitive.
+Zero-Knowledge Network Analysis: Researchers often need to study brain network topology without needing the raw, identifiable EEG/fMRI signals. tpt-cerebrum can compute and export graph-theoretical metrics without ever exposing the underlying raw time-series data.
+Federated Neuro-Learning: For training large AI models on brain data across multiple hospitals, tpt-cerebrum uses federated learning. The model weights travel to the hospital's local data, are updated, and only the encrypted weight updates are sent back. The raw brain data never leaves the institution.
+Cryptographic De-identification: Advanced defacing algorithms for structural MRIs are applied at the ingestion layer to remove facial features (which can be reconstructed from high-res MRI) while preserving the cortical surface for analysis.
+Proof-Native Access: Built on tpt-archon principles, access to specific neural datasets requires unforgeable cryptographic capability tokens, ensuring strict compliance with IRB and data use agreements.
+7. Technology Stack
+Core Systems & Signal Processing: Rust. Utilizing crates like ndarray and rustfft for high-performance, memory-safe signal processing and matrix operations.
+GPU Acceleration: WebGPU / WGSL for cross-platform, browser-based rendering of massive 3D tractography and neural simulations.
+Data Formats: Zarr (for chunked, cloud-optimized neuroimaging), NWB (Neurodata Without Borders - the gold standard for neurophysiology data), EDF/BDF (electrophysiology).
+Databases: DuckDB (analytics), specialized Graph DB (connectomics), S3 (volumetric imaging).
+Interoperability: Deep integration with the broader tpt ecosystem. tpt-cerebrum exposes APIs to query tpt-soma for systemic metabolic/inflammatory data, enabling true whole-body modeling.
+8. Phased Delivery Roadmap
+Building a whole-brain simulator from day one is impossible. We will use a phased approach, expanding from foundational data ingestion to theoretical modeling, and finally to translational applications.
+Phase 1: The Connectomic & Electrophysiological Wedge (Months 1-6)
+Focus: tpt-cerebrum-nexus (Macro-structure) and tpt-cerebrum-chronos (Temporal dynamics).
+Deliverable: High-performance ingestion and visualization for structural/functional MRI (DTI/fMRI) and high-density electrophysiology (EEG/ECoG/Neuropixels). Prove the no_std edge-ingestion for high-bandwidth neural data.
+Goal: Win over neuroimaging and electrophysiology researchers by solving their data-wrangling and visualization pain points.
+Phase 2: The Micro-Scale & Spatial Expansion (Months 7-12)
+Focus: tpt-cerebrum-cytos.
+Deliverable: Ingestion of single-cell and spatial transcriptomics data. Build the 3D spatial viewers and integrate molecular data with the macro-scale anatomical atlases.
+Goal: Transition from looking at "regions and signals" to looking at "cells and genes." Bridge the gap between molecular biology and systems neuroscience.
+Phase 3: The Theoretical & Behavioral Core (Months 13-18)
+Focus: tpt-cerebrum-simulacrum and tpt-cerebrum-praxis.
+Deliverable: Deploy the biophysical solvers and differentiable modeling frameworks. Integrate behavioral tracking and cognitive testing data.
+Goal: Move from observing the brain to simulating and predicting it. Enable researchers to fit computational models to empirical behavioral and neural data.
+Phase 4: Translational Pathology & Neurotechnology (Months 19-24+)
+Focus: tpt-cerebrum-pathos and tpt-cerebrum-symbiosis.
+Deliverable: The disease modules (Longevity, Cancer, Diabetes) and the BCI/Neuromodulation tools. Connect with tpt-soma to ingest systemic CGM and blood panel data for whole-body modeling.
+Goal: Achieve the ultimate vision of predictive, mechanistic computational neuroscience and direct clinical/technological translation.
+9. Conclusion & The Unified tpt Ecosystem
+By structuring tpt-cerebrum around the fundamental scales and methods of neuroscience, it becomes a foundational platform for the entire field, rather than a niche disease tracker.
+When combined with tpt-soma, you create a unified, first-principles computational ecosystem for whole-human physiology. A researcher studying the metabolic origins of Alzheimer's ("Type 3 Diabetes") can use tpt-soma to model systemic insulin resistance and CGM data, and seamlessly query tpt-cerebrum-pathos to see how that systemic dysfunction is altering cerebral glucose metabolism and accelerating brain aging.
