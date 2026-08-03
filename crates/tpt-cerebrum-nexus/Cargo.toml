@@ -1,0 +1,28 @@
+[package]
+name = "tpt-cerebrum-nexus"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Macro-scale connectomics and network topology (Phase 1)"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tpt-cerebrum-core = { path = "../tpt-cerebrum-core" }
+tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
+tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+nalgebra = { workspace = true }
+sprs = { workspace = true }
+petgraph = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

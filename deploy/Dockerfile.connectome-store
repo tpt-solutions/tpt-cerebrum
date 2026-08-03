@@ -1,0 +1,43 @@
+# Multi-stage build for connectome-store
+FROM rust:1.75 as builder
+
+WORKDIR /app
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    pkg-config \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy workspace files
+COPY Cargo.toml Cargo.lock ./
+COPY crates/tpt-cerebrum-connectome-store ./crates/tpt-cerebrum-connectome-store
+COPY crates/tpt-cerebrum-core ./crates/tpt-cerebrum-core
+COPY crates/tpt-cerebrum-capability ./crates/tpt-cerebrum-capability
+COPY crates/tpt-cerebrum-audit ./crates/tpt-cerebrum-audit
+
+# Build the connectome-store binary
+RUN cargo build --release --bin connectome-store
+
+# Runtime stage
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /app/target/release/connectome-store /usr/local/bin/connectome-store
+
+# Create data directory
+RUN mkdir -p /data
+
+EXPOSE 50051 8081
+
+ENV CONNECTOME_STORE_DATA_DIR=/data
+ENV CONNECTOME_STORE_GRPC_ADDR=0.0.0.0:50051
+ENV CONNECTOME_STORE_HTTP_ADDR=0.0.0.0:8081
+
+ENTRYPOINT ["connectome-store"]

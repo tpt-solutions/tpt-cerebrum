@@ -1,0 +1,33 @@
+[package]
+name = "tpt-cerebrum-core"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Shared data-access layer over connectome-store, tsdb, and volumetric stores"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+dashmap = { workspace = true }
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }
+tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
+tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
+tpt-cerebrum-volumetric = { path = "../tpt-cerebrum-volumetric" }
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
+tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+object_store = { workspace = true }
+bytes = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = "3.0"
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate", "test"] }

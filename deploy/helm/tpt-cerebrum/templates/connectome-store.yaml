@@ -1,0 +1,99 @@
+{{- if .Values.connectomeStore.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-connectome-store
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connectome-store
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.connectomeStore.service.grpcPort }}
+      targetPort: grpc
+      protocol: TCP
+      name: grpc
+    - port: {{ .Values.connectomeStore.service.httpPort }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "tpt-cerebrum.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: connectome-store
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-connectome-store
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connectome-store
+spec:
+  serviceName: {{ include "tpt-cerebrum.fullname" . }}-connectome-store
+  replicas: {{ .Values.connectomeStore.replicas }}
+  selector:
+    matchLabels:
+      {{- include "tpt-cerebrum.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: connectome-store
+  template:
+    metadata:
+      labels:
+        {{- include "tpt-cerebrum.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: connectome-store
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: connectome-store
+          image: "{{ .Values.connectomeStore.image }}"
+          imagePullPolicy: {{ .Values.connectomeStore.imagePullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: 50051
+              protocol: TCP
+            - name: http
+              containerPort: 8081
+              protocol: TCP
+          env:
+            - name: CONNECTOME_STORE_DATA_DIR
+              value: {{ .Values.connectomeStore.env.CONNECTOME_STORE_DATA_DIR | quote }}
+            - name: CONNECTOME_STORE_GRPC_ADDR
+              value: {{ .Values.connectomeStore.env.CONNECTOME_STORE_GRPC_ADDR | quote }}
+            - name: CONNECTOME_STORE_HTTP_ADDR
+              value: {{ .Values.connectomeStore.env.CONNECTOME_STORE_HTTP_ADDR | quote }}
+            - name: RUST_LOG
+              value: {{ .Values.connectomeStore.env.RUST_LOG | quote }}
+          resources:
+            {{- toYaml .Values.connectomeStore.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50051"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50051"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: data
+          {{- if .Values.connectomeStore.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "tpt-cerebrum.fullname" . }}-connectome-store
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+  {{- if .Values.connectomeStore.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.connectomeStore.persistence.storageClass | default .Values.global.storageClass }}
+        resources:
+          storage: {{ .Values.connectomeStore.persistence.size }}
+  {{- end }}
+{{- end }}

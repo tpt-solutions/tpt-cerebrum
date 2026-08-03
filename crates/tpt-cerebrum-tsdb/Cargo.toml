@@ -1,0 +1,39 @@
+[package]
+name = "tpt-cerebrum-tsdb"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Custom high-frequency time-series engine for electrophysiology"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+dashmap = { workspace = true }
+crossbeam = { workspace = true }
+smallvec = { workspace = true }
+ahash = { workspace = true }
+indexmap = { workspace = true }
+bincode = { workspace = true }
+postcard = { workspace = true }
+zerocopy = { workspace = true }
+bytemuck = { workspace = true }
+blake3 = { workspace = true }
+bytes = { workspace = true }
+object_store = { workspace = true }
+lz4_flex = "0.10"
+zstd = "0.12"
+snap = "1.0"
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = "3.0"
+criterion = { workspace = true }

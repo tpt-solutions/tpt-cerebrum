@@ -1,0 +1,28 @@
+[package]
+name = "tpt-cerebrum-dicom"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "NIfTI/DICOM/MINC parser with metadata extraction and MNI152 normalization"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+nifti = "0.5"
+dicom = { version = "0.10", features = ["encoding", "pixeldata", "transfer-syntax"] }
+ndarray = { workspace = true }
+nalgebra = { workspace = true }
+image = "0.24"
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = "3.0"

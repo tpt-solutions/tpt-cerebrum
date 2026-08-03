@@ -1,0 +1,29 @@
+[package]
+name = "tpt-cerebrum-chronos"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Electrophysiology and temporal dynamics (Phase 1)"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tpt-cerebrum-core = { path = "../tpt-cerebrum-core" }
+tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
+tpt-cerebrum-stream = { path = "../tpt-cerebrum-stream" }
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
+tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+ndarray = { workspace = true }
+rustfft = { workspace = true }
+nalgebra = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

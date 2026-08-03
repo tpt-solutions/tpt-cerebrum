@@ -1,0 +1,33 @@
+[package]
+name = "tpt-cerebrum-audit"
+version = "0.1.0"
+edition = "2021"
+description = "Append-only hash-chained audit ledger for tpt-cerebrum"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tpt-solutions/tpt-cerebrum"
+
+[dependencies]
+# Workspace dependencies
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+sha2 = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+config = { workspace = true }
+figment = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+prost = { workspace = true }
+prost-types = { workspace = true }
+arrow = { workspace = true }
+parquet = { workspace = true }
+sled = { workspace = true }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.6", features = ["serde", "v4", "fast-rng"] }
+parking_lot = "0.12"
+
+[dev-dependencies]
+proptest = { workspace = true }
+criterion = { workspace = true }

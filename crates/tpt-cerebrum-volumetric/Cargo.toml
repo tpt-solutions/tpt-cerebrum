@@ -1,0 +1,31 @@
+[package]
+name = "tpt-cerebrum-volumetric"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "S3/Zarr wrapper for volumetric neuroimaging data"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+object_store = { workspace = true }
+aws-config = { workspace = true }
+aws-sdk-s3 = { workspace = true }
+bytes = { workspace = true }
+blake3 = { workspace = true }
+zip = "0.6"
+nifti = "0.5"
+dicom = { version = "0.10", features = ["encoding", "pixeldata"] }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = "3.0"

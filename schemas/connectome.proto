@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package tpt.cerebrum.connectome;
+
+option go_package = "github.com/tpt-solutions/tpt-cerebrum/schemas/connectome;connectome";
+
+// Connectome graph data structures for gRPC communication
+
+message Node {
+  string id = 1;
+  string label = 2;
+  NodeType type = 3;
+  map<string, string> attributes = 4;
+  // 3D coordinates in MNI space
+  double x = 5;
+  double y = 6;
+  double z = 7;
+}
+
+enum NodeType {
+  NODE_TYPE_UNSPECIFIED = 0;
+  NODE_TYPE_REGION = 1;       // Macro-scale brain region
+  NODE_TYPE_COLUMN = 2;       // Cortical column
+  NODE_TYPE_NUCLEUS = 3;      // Subcortical nucleus
+  NODE_TYPE_CELL = 4;         // Individual neuron/glial cell
+  NODE_TYPE_GENE = 5;         // Gene expression node
+}
+
+message Edge {
+  string id = 1;
+  string source = 2;
+  string target = 3;
+  EdgeType type = 4;
+  double weight = 5;
+  map<string, string> attributes = 6;
+}
+
+enum EdgeType {
+  EDGE_TYPE_UNSPECIFIED = 0;
+  EDGE_TYPE_STRUCTURAL = 1;       // DTI tractography
+  EDGE_TYPE_FUNCTIONAL = 2;       // fMRI connectivity
+  EDGE_TYPE_SYNAPTIC = 3;         // Synapse
+  EDGE_TYPE_GENE_COEXPRESSION = 4; // Gene co-expression
+}
+
+message Graph {
+  string id = 1;
+  string subject_id = 2;
+  string session_id = 3;
+  string atlas = 4;
+  repeated Node nodes = 5;
+  repeated Edge edges = 6;
+  google.protobuf.Timestamp created_at = 7;
+  map<string, string> metadata = 8;
+}
+
+message GraphMetrics {
+  string graph_id = 1;
+  double small_worldness = 2;
+  double modularity = 3;
+  double rich_club_coefficient = 4;
+  double global_efficiency = 5;
+  double local_efficiency = 6;
+  double clustering_coefficient = 7;
+  double characteristic_path_length = 8;
+  map<string, double> node_metrics = 9;  // node_id -> metric value
+  google.protobuf.Timestamp computed_at = 10;
+}
+
+message SubgraphRequest {
+  string graph_id = 1;
+  repeated string node_ids = 2;
+  int32 k_hops = 3;
+  bool include_edges = 4;
+}
+
+message SubgraphResponse {
+  Graph subgraph = 1;
+}
+
+message TraversalRequest {
+  string graph_id = 1;
+  string start_node = 2;
+  int32 max_depth = 3;
+  repeated EdgeType edge_types = 4;
+  double min_weight = 5;
+}
+
+message TraversalResponse {
+  repeated string node_ids = 1;
+  repeated Edge edges = 2;
+}
+
+service ConnectomeStore {
+  rpc CreateGraph(Graph) returns (Graph);
+  rpc GetGraph(GetGraphRequest) returns (Graph);
+  rpc UpdateGraph(Graph) returns (Graph);
+  rpc DeleteGraph(DeleteGraphRequest) returns (google.protobuf.Empty);
+  rpc ListGraphs(ListGraphsRequest) returns (ListGraphsResponse);
+  rpc GetMetrics(GetMetricsRequest) returns (GraphMetrics);
+  rpc GetSubgraph(SubgraphRequest) returns (SubgraphResponse);
+  rpc Traverse(TraversalRequest) returns (TraversalResponse);
+}
+
+message GetGraphRequest {
+  string graph_id = 1;
+}
+
+message DeleteGraphRequest {
+  string graph_id = 1;
+}
+
+message ListGraphsRequest {
+  string subject_id = 1;
+  string session_id = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+
+message ListGraphsResponse {
+  repeated Graph graphs = 1;
+  string next_page_token = 2;
+}
+
+message GetMetricsRequest {
+  string graph_id = 1;
+}

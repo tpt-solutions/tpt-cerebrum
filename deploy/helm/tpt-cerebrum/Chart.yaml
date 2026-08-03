@@ -1,0 +1,14 @@
+apiVersion: v2
+name: tpt-cerebrum
+description: tpt-cerebrum Neuroscience Data Platform - Helm Chart
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - neuroscience
+  - connectome
+  - electrophysiology
+  - brain-imaging
+maintainers:
+  - name: TPT Solutions
+    email: team@tpt-solutions.com

@@ -1,0 +1,99 @@
+{{- if .Values.tsdb.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-tsdb
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tsdb
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.tsdb.service.grpcPort }}
+      targetPort: grpc
+      protocol: TCP
+      name: grpc
+    - port: {{ .Values.tsdb.service.httpPort }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "tpt-cerebrum.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: tsdb
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-tsdb
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+    app.kubernetes.io/component: tsdb
+spec:
+  serviceName: {{ include "tpt-cerebrum.fullname" . }}-tsdb
+  replicas: {{ .Values.tsdb.replicas }}
+  selector:
+    matchLabels:
+      {{- include "tpt-cerebrum.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: tsdb
+  template:
+    metadata:
+      labels:
+        {{- include "tpt-cerebrum.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: tsdb
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: tsdb
+          image: "{{ .Values.tsdb.image }}"
+          imagePullPolicy: {{ .Values.tsdb.imagePullPolicy }}
+          ports:
+            - name: grpc
+              containerPort: 50052
+              protocol: TCP
+            - name: http
+              containerPort: 8082
+              protocol: TCP
+          env:
+            - name: TSDB_DATA_DIR
+              value: {{ .Values.tsdb.env.TSDB_DATA_DIR | quote }}
+            - name: TSDB_GRPC_ADDR
+              value: {{ .Values.tsdb.env.TSDB_GRPC_ADDR | quote }}
+            - name: TSDB_HTTP_ADDR
+              value: {{ .Values.tsdb.env.TSDB_HTTP_ADDR | quote }}
+            - name: RUST_LOG
+              value: {{ .Values.tsdb.env.RUST_LOG | quote }}
+          resources:
+            {{- toYaml .Values.tsdb.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50052"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            exec:
+              command: ["grpc_health_probe", "-addr=localhost:50052"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: data
+          {{- if .Values.tsdb.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "tpt-cerebrum.fullname" . }}-tsdb
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+  {{- if .Values.tsdb.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.tsdb.persistence.storageClass | default .Values.global.storageClass }}
+        resources:
+          storage: {{ .Values.tsdb.persistence.size }}
+  {{- end }}
+{{- end }}

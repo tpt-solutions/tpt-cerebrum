@@ -1,0 +1,108 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tpt-cerebrum-stream",
+    "crates/tpt-cerebrum-dicom",
+    "crates/tpt-cerebrum-connectome-store",
+    "crates/tpt-cerebrum-tsdb",
+    "crates/tpt-cerebrum-volumetric",
+    "crates/tpt-cerebrum-core",
+    "crates/tpt-cerebrum-capability",
+    "crates/tpt-cerebrum-audit",
+    "crates/tpt-cerebrum-zk",
+    "crates/tpt-cerebrum-nexus",
+    "crates/tpt-cerebrum-chronos",
+    "crates/tpt-cerebrum-cytos",
+    "crates/tpt-cerebrum-api",
+    "crates/tpt-cerebrum-simulacrum",
+    "crates/tpt-cerebrum-praxis",
+    "crates/tpt-cerebrum-pathos",
+    "crates/tpt-cerebrum-symbiosis",
+]
+
+# Workspace-wide dependencies
+[workspace.dependencies]
+# Core
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+anyhow = "1.0"
+tracing = { version = "0.1", features = ["std"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+# Async
+tokio = { version = "1.35", features = ["full", "rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process", "signal", "fs"] }
+tonic = { version = "0.10", features = ["tls", "transport"] }
+prost = "0.12"
+prost-types = "0.12"
+
+# Cryptography
+ed25519-dalek = "2.0"
+sha2 = "0.10"
+hmac = "0.12"
+rand = { version = "0.8", features = ["std", "getrandom"] }
+zeroize = { version = "1.6", features = ["std"] }
+subtle = "2.5"
+
+# Storage
+rocksdb = { version = "0.21", features = ["default"] }
+sled = "0.34"
+object_store = { version = "0.10", features = ["aws", "memory", "local"] }
+aws-config = { version = "1.0", features = ["behavior-version-latest"] }
+aws-sdk-s3 = { version = "1.0", features = ["behavior-version-latest"] }
+
+# Arrow/Parquet
+arrow = { version = "51.0", features = ["compute", "flight", "parquet", "json", "csv", "prettyprint"] }
+parquet = { version = "51.0", features = ["arrow", "snappy", "zstd", "brotli"] }
+arrow-flight = "51.0"
+
+# Scientific computing
+nalgebra = "0.32"
+ndarray = "0.15"
+ndarray-linalg = "0.15"
+sprs = "0.6"
+petgraph = "0.6"
+
+# Configuration
+config = { version = "0.13", features = ["toml", "env"] }
+figment = { version = "0.10", features = ["toml", "env", "serde"] }
+
+# CLI
+clap = { version = "4.4", features = ["derive", "env", "string"] }
+
+# Testing
+proptest = "1.0"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+# no_std support
+heapless = "0.7"
+postcard = { version = "1.0", features = ["std", "alloc"] }
+
+# ZK-SNARK (parallel track)
+arkworks = { version = "0.4", features = ["std", "r1cs", "groth16", "bls12-381"] }
+
+[workspace.exclude]
+# Exclude no_std crate from standard build
+# crates/tpt-cerebrum-stream is built separately with cross-compilation
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[profile.test]
+opt-level = 2
+debug = true
+
+# Cargo deny configuration for license/advisory scanning
+[workspace.metadata.deny]
+advisories = { db = "https://github.com/RustSec/advisory-db.git", path = "crates.io" }
+licenses = { allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "MPL-2.0", "Unlicense", "Zlib", "CC0-1.0"] }
+bans = { multiple-versions = "warn", wildcards = "allow" }
+sources = { allow = ["crates.io", "git"] }

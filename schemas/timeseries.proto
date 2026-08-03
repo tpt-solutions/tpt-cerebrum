@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package tpt.cerebrum.timeseries;
+
+option go_package = "github.com/tpt-solutions/tpt-cerebrum/schemas/timeseries;timeseries";
+
+// Time-series data structures for high-frequency electrophysiology
+
+message ChannelMetadata {
+  string id = 1;
+  string name = 2;
+  string montage = 3;           // e.g., "10-20", "bipolar", "laplacian"
+  double sample_rate = 4;       // Hz
+  string units = 5;             // e.g., "µV", "mV"
+  ChannelType type = 6;
+  // 3D coordinates in MNI space (for source-localized data)
+  double x = 7;
+  double y = 8;
+  double z = 9;
+  map<string, string> attributes = 10;
+}
+
+enum ChannelType {
+  CHANNEL_TYPE_UNSPECIFIED = 0;
+  CHANNEL_TYPE_EEG = 1;
+  CHANNEL_TYPE_ECOG = 2;
+  CHANNEL_TYPE_LFP = 3;
+  CHANNEL_TYPE_SPIKES = 4;
+  CHANNEL_TYPE_MEG = 5;
+  CHANNEL_TYPE_NEUROPIXELS = 6;
+  CHANNEL_TYPE_EMG = 7;
+  CHANNEL_TYPE_EKG = 8;
+  CHANNEL_TYPE_AUX = 9;
+}
+
+message TimeRange {
+  int64 start_ns = 1;   // Nanoseconds since epoch
+  int64 end_ns = 2;     // Nanoseconds since epoch
+}
+
+message WaveformChunk {
+  string chunk_id = 1;
+  string subject_id = 2;
+  string session_id = 3;
+  repeated string channel_ids = 4;
+  TimeRange time_range = 5;
+  // Raw samples in channel-major order: [channel1_samples, channel2_samples, ...]
+  // Each channel has (end_ns - start_ns) * sample_rate / 1e9 samples
+  repeated double samples = 6;
+  // Compression info
+  CompressionType compression = 7;
+  google.protobuf.Timestamp written_at = 8;
+}
+
+enum CompressionType {
+  COMPRESSION_UNSPECIFIED = 0;
+  COMPRESSION_NONE = 1;
+  COMPRESSION_DELTA = 2;
+  COMPRESSION_GORILLA = 3;
+  COMPRESSION_ZSTD = 4;
+}
+
+message WriteRequest {
+  WaveformChunk chunk = 1;
+}
+
+message WriteResponse {
+  string chunk_id = 1;
+  bool success = 2;
+  string error = 3;
+}
+
+message ReadRequest {
+  string subject_id = 1;
+  string session_id = 2;
+  repeated string channel_ids = 3;
+  TimeRange time_range = 4;
+  // Optional: request downsampled data
+  DownsampleRequest downsample = 5;
+}
+
+message DownsampleRequest {
+  DownsampleMethod method = 1;
+  int64 target_sample_rate = 2;  // Hz
+}
+
+enum DownsampleMethod {
+  DOWNSAMPLE_UNSPECIFIED = 0;
+  DOWNSAMPLE_MEAN = 1;
+  DOWNSAMPLE_MEDIAN = 2;
+  DOWNSAMPLE_MIN_MAX = 3;  // Returns min/max pairs
+  DOWNSAMPLE_LTTB = 4;     // Largest Triangle Three Buckets
+}
+
+message ReadResponse {
+  repeated WaveformChunk chunks = 1;
+  bool truncated = 2;
+  string next_chunk_token = 3;
+}
+
+message ChannelInfoRequest {
+  string subject_id = 1;
+  string session_id = 2;
+}
+
+message ChannelInfoResponse {
+  repeated ChannelMetadata channels = 1;
+}
+
+message SessionInfo {
+  string session_id = 1;
+  string subject_id = 2;
+  google.protobuf.Timestamp start_time = 3;
+  google.protobuf.Timestamp end_time = 4;
+  repeated ChannelMetadata channels = 5;
+  map<string, string> metadata = 6;
+}
+
+message ListSessionsRequest {
+  string subject_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListSessionsResponse {
+  repeated SessionInfo sessions = 1;
+  string next_page_token = 2;
+}
+
+service TimeSeriesDB {
+  rpc Write(WriteRequest) returns (WriteResponse);
+  rpc Read(ReadRequest) returns (ReadResponse);
+  rpc GetChannelInfo(ChannelInfoRequest) returns (ChannelInfoResponse);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  rpc DeleteSession(DeleteSessionRequest) returns (google.protobuf.Empty);
+}
+
+message DeleteSessionRequest {
+  string subject_id = 1;
+  string session_id = 2;
+}

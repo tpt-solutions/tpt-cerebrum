@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+package tpt.cerebrum.volumetric;
+
+option go_package = "github.com/tpt-solutions/tpt-cerebrum/schemas/volumetric;volumetric";
+
+// Volumetric imaging data structures (NIfTI, DICOM, Zarr)
+
+message VolumeMetadata {
+  string volume_id = 1;
+  string subject_id = 2;
+  string session_id = 3;
+  string modality = 4;           // "T1w", "T2w", "fMRI", "DTI", "DWI", "SWI", etc.
+  string format = 5;             // "nifti", "dicom", "zarr", "minc"
+  string file_path = 6;          // S3/MinIO object path
+  int64 file_size_bytes = 7;
+  string checksum_sha256 = 8;
+  // Spatial information
+  repeated double voxel_size_mm = 9;  // [x, y, z]
+  repeated int32 dimensions = 10;     // [x, y, z, t]
+  string coordinate_space = 11;       // "MNI152", "native", "ACPC"
+  repeated double affine_matrix = 12; // 4x4 affine matrix (16 values)
+  google.protobuf.Timestamp acquired_at = 13;
+  map<string, string> metadata = 14;  // DICOM tags, NIfTI header fields
+}
+
+message VolumeReference {
+  string volume_id = 1;
+  string subject_id = 2;
+  string session_id = 3;
+}
+
+message ZarrArrayMetadata {
+  string array_path = 1;         // Path within Zarr store
+  repeated int64 shape = 2;      // Array shape
+  repeated int64 chunks = 3;     // Chunk shape
+  string dtype = 4;              // Data type (e.g., "float32", "uint16")
+  string compressor = 5;         // Compression codec (e.g., "blosc", "zstd")
+  int32 compression_level = 6;
+  map<string, string> attributes = 7;  // Zarr attributes
+}
+
+message ZarrGroupMetadata {
+  string group_path = 1;
+  repeated ZarrArrayMetadata arrays = 2;
+  map<string, string> attributes = 3;
+}
+
+message DerivativeVolume {
+  string derivative_id = 1;
+  string source_volume_id = 2;
+  DerivativeType type = 3;
+  string file_path = 4;
+  int64 file_size_bytes = 5;
+  string checksum_sha256 = 6;
+  map<string, string> parameters = 7;  // Processing parameters
+  google.protobuf.Timestamp created_at = 8;
+}
+
+enum DerivativeType {
+  DERIVATIVE_UNSPECIFIED = 0;
+  DERIVATIVE_BRAIN_MASK = 1;
+  DERIVATIVE_SEGMENTATION = 2;
+  DERIVATIVE_CORTICAL_SURFACE = 3;
+  DERIVATIVE_PARCELLATION = 4;
+  DERIVATIVE_DTI_TENSOR = 5;
+  DERIVATIVE_DTI_FA = 6;
+  DERIVATIVE_DTI_MD = 7;
+  DERIVATIVE_FMRI_PREPROCESSED = 8;
+  DERIVATIVE_FMRI_CONNECTIVITY = 9;
+  DERIVATIVE_ZARR_CHUNKED = 10;
+}
+
+message UploadRequest {
+  VolumeMetadata metadata = 1;
+  bytes data = 2;  // For small files; large files use presigned URLs
+}
+
+message UploadResponse {
+  string volume_id = 1;
+  string presigned_url = 2;  // For large file direct upload
+  bool success = 3;
+  string error = 4;
+}
+
+message DownloadRequest {
+  string volume_id = 1;
+  // Optional: request specific region/subvolume
+  RegionOfInterest roi = 2;
+}
+
+message RegionOfInterest {
+  repeated int64 offset = 1;   // Voxel offset [x, y, z]
+  repeated int64 size = 2;     // Voxel size [x, y, z]
+}
+
+message DownloadResponse {
+  bytes data = 1;
+  string presigned_url = 2;  // For large files
+  VolumeMetadata metadata = 3;
+}
+
+message ListVolumesRequest {
+  string subject_id = 1;
+  string session_id = 2;
+  string modality = 3;
+  int32 page_size = 4;
+  string page_token = 5;
+}
+
+message ListVolumesResponse {
+  repeated VolumeMetadata volumes = 1;
+  string next_page_token = 2;
+}
+
+message DeleteVolumeRequest {
+  string volume_id = 1;
+}
+
+service VolumetricStore {
+  rpc Upload(UploadRequest) returns (UploadResponse);
+  rpc Download(DownloadRequest) returns (DownloadResponse);
+  rpc GetMetadata(GetMetadataRequest) returns (VolumeMetadata);
+  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+  rpc DeleteVolume(DeleteVolumeRequest) returns (google.protobuf.Empty);
+  rpc RegisterDerivative(DerivativeVolume) returns (DerivativeVolume);
+  rpc GetDerivatives(GetDerivativesRequest) returns (GetDerivativesResponse);
+}
+
+message GetMetadataRequest {
+  string volume_id = 1;
+}
+
+message GetDerivativesRequest {
+  string source_volume_id = 1;
+}
+
+message GetDerivativesResponse {
+  repeated DerivativeVolume derivatives = 1;
+}

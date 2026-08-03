@@ -1,0 +1,228 @@
+# Default values for tpt-cerebrum Helm chart
+# This mirrors the docker-compose.yml services 1:1
+
+global:
+  imageRegistry: ""
+  imagePullSecrets: []
+  storageClass: "standard"
+
+# MinIO (S3-compatible object storage)
+minio:
+  enabled: true
+  image: minio/minio:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: ""
+  env:
+    MINIO_ROOT_USER: "minioadmin"
+    MINIO_ROOT_PASSWORD: "minioadmin"
+  service:
+    apiPort: 9000
+    consolePort: 9001
+  healthCheck:
+    enabled: true
+    path: /minio/health/live
+
+# Connectome Store (custom graph engine)
+connectomeStore:
+  enabled: true
+  image: tpt-cerebrum-connectome-store:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  env:
+    CONNECTOME_STORE_DATA_DIR: /data
+    CONNECTOME_STORE_GRPC_ADDR: 0.0.0.0:50051
+    CONNECTOME_STORE_HTTP_ADDR: 0.0.0.0:8081
+    RUST_LOG: info
+  service:
+    grpcPort: 50051
+    httpPort: 8081
+  healthCheck:
+    enabled: true
+    grpcPort: 50051
+
+# Time-Series Database (custom high-frequency TSDB)
+tsdb:
+  enabled: true
+  image: tpt-cerebrum-tsdb:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: ""
+  env:
+    TSDB_DATA_DIR: /data
+    TSDB_GRPC_ADDR: 0.0.0.0:50052
+    TSDB_HTTP_ADDR: 0.0.0.0:8082
+    RUST_LOG: info
+  service:
+    grpcPort: 50052
+    httpPort: 8082
+  healthCheck:
+    enabled: true
+    grpcPort: 50052
+
+# Core API Service
+api:
+  enabled: true
+  image: tpt-cerebrum-api:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+  env:
+    API_ADDR: 0.0.0.0:8080
+    CONNECTOME_STORE_ADDR: "connectome-store:50051"
+    TSDB_ADDR: "tsdb:50052"
+    MINIO_ENDPOINT: "minio:9000"
+    MINIO_ACCESS_KEY: "minioadmin"
+    MINIO_SECRET_KEY: "minioadmin"
+    MINIO_BUCKET: "tpt-cerebrum"
+    RUST_LOG: info
+  service:
+    port: 8080
+    type: ClusterIP
+  healthCheck:
+    enabled: true
+    path: /health
+    port: 8080
+  ingress:
+    enabled: false
+    className: "nginx"
+    annotations: {}
+    hosts:
+      - host: tpt-cerebrum.local
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+# Frontend
+frontend:
+  enabled: true
+  image: tpt-cerebrum-frontend:latest
+  imagePullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+  env:
+    VITE_API_URL: "http://api:8080"
+  service:
+    port: 80
+    type: ClusterIP
+  ingress:
+    enabled: false
+    className: "nginx"
+    annotations: {}
+    hosts:
+      - host: tpt-cerebrum.local
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+# Redis (optional, for caching/sessions)
+redis:
+  enabled: false
+  image: redis:7-alpine
+  imagePullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 500m
+      memory: 512Mi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+  service:
+    port: 6379
+
+# PostgreSQL (optional, for relational metadata)
+postgres:
+  enabled: false
+  image: postgres:15-alpine
+  imagePullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  env:
+    POSTGRES_USER: "tpt_cerebrum"
+    POSTGRES_PASSWORD: "tpt_cerebrum"
+    POSTGRES_DB: "tpt_cerebrum"
+  service:
+    port: 5432
+
+# Security context for all pods
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+
+# Network policies
+networkPolicy:
+  enabled: false
+
+# Service monitor for Prometheus
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+
+# Pod disruption budgets
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # Override for local development conveniences
+  connectome-store:
+    environment:
+      - RUST_LOG=debug
+    ports:
+      - "50051:50051"
+      - "8081:8081"
+      - "9090:9090"  # Debug/profiling port
+    volumes:
+      - ../crates/tpt-cerebrum-connectome-store:/app:ro
+    command: ["cargo", "watch", "-x", "run"]
+
+  tsdb:
+    environment:
+      - RUST_LOG=debug
+    ports:
+      - "50052:50052"
+      - "8082:8082"
+      - "9091:9091"  # Debug/profiling port
+    volumes:
+      - ../crates/tpt-cerebrum-tsdb:/app:ro
+    command: ["cargo", "watch", "-x", "run"]
+
+  api:
+    environment:
+      - RUST_LOG=debug
+    ports:
+      - "8080:8080"
+      - "9092:9092"  # Debug/profiling port
+    volumes:
+      - ../crates/tpt-cerebrum-api:/app:ro
+      - ../crates/tpt-cerebrum-core:/app/core:ro
+    command: ["cargo", "watch", "-x", "run"]
+
+  frontend:
+    environment:
+      - VITE_API_URL=http://localhost:8080
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+
+  # Additional dev tools
+  # Redis for caching/session (if needed)
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # PostgreSQL for relational metadata (if needed)
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: tpt_cerebrum
+      POSTGRES_PASSWORD: tpt_cerebrum
+      POSTGRES_DB: tpt_cerebrum
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  redis_data:
+  postgres_data:

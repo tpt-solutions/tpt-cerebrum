@@ -1,0 +1,34 @@
+[package]
+name = "tpt-cerebrum-api"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Unified API layer for tpt-cerebrum (Phase 1+)"
+
+[dependencies]
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+axum = { version = "0.7", features = ["macros", "json", "multipart"] }
+tower = { version = "0.4", features = ["util"] }
+tower-http = { version = "0.5", features = ["cors", "trace", "add-extension"] }
+tpt-cerebrum-core = { path = "../tpt-cerebrum-core" }
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
+tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+tpt-cerebrum-nexus = { path = "../tpt-cerebrum-nexus" }
+tpt-cerebrum-chronos = { path = "../tpt-cerebrum-chronos" }
+tpt-cerebrum-cytos = { path = "../tpt-cerebrum-cytos" }
+tpt-cerebrum-volumetric = { path = "../tpt-cerebrum-volumetric" }
+tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
+tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
+
+[dev-dependencies]
+proptest = { workspace = true }
+axum-test = "0.1"
