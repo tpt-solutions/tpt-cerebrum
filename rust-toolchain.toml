@@ -1,0 +1,8 @@
+[toolchain]
+channel = "1.94.1"
+components = ["rustfmt", "clippy"]
+targets = [
+    "thumbv7em-none-eabihf",  # For no_std embedded targets
+    "x86_64-unknown-linux-gnu"
+]
+profile = "minimal"

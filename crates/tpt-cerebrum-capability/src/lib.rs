@@ -12,8 +12,9 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use hmac::{Hmac, Mac};
+use parking_lot::RwLock;
 use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -152,7 +153,7 @@ impl Action {
         match (self, other) {
             (Action::Admin, _) => true,
             (Action::Write, Action::Read) => true,
-            (a, b) if a == b => true,
+            (a, b) if *a == b => true,
             _ => false,
         }
     }
@@ -201,7 +202,7 @@ impl CapabilityToken {
         let token_id = Uuid::new_v4().to_string();
 
         // Root token has no parent, caveat is HMAC of token_id with root key
-        let caveat = Self::compute_caveat(None, &token_id, root_key)?;
+        let caveat = Self::compute_caveat(None, &token_id, &root_key.verifying_key())?;
 
         Ok(Self {
             token_id,
@@ -399,7 +400,7 @@ impl RootKeyPair {
     /// Generate a new root key pair
     pub fn generate() -> Self {
         let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&OsRng.gen::<[u8; 32]>());
         let verifying_key = signing_key.verifying_key();
         Self { signing_key, verifying_key }
     }

@@ -20,6 +20,14 @@ members = [
     "crates/tpt-cerebrum-symbiosis",
 ]
 
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["TPT Solutions"]
+repository = "https://github.com/tpt-solutions/tpt-cerebrum"
+description = "tpt-cerebrum: Neuroscience data platform"
+
 # Workspace-wide dependencies
 [workspace.dependencies]
 # Core
@@ -47,14 +55,14 @@ subtle = "2.5"
 # Storage
 rocksdb = { version = "0.21", features = ["default"] }
 sled = "0.34"
-object_store = { version = "0.10", features = ["aws", "memory", "local"] }
+object_store = { version = "0.10" }
 aws-config = { version = "1.0", features = ["behavior-version-latest"] }
 aws-sdk-s3 = { version = "1.0", features = ["behavior-version-latest"] }
 
 # Arrow/Parquet
-arrow = { version = "51.0", features = ["compute", "flight", "parquet", "json", "csv", "prettyprint"] }
-parquet = { version = "51.0", features = ["arrow", "snappy", "zstd", "brotli"] }
-arrow-flight = "51.0"
+arrow = { version = "55.0" }
+parquet = { version = "55.0", features = ["arrow", "zstd", "brotli", "async"] }
+arrow-flight = "55.0"
 
 # Scientific computing
 nalgebra = "0.32"
@@ -64,8 +72,8 @@ sprs = "0.6"
 petgraph = "0.6"
 
 # Configuration
-config = { version = "0.13", features = ["toml", "env"] }
-figment = { version = "0.10", features = ["toml", "env", "serde"] }
+config = { version = "0.13", features = ["toml"] }
+figment = { version = "0.10", features = ["toml", "env"] }
 
 # CLI
 clap = { version = "4.4", features = ["derive", "env", "string"] }
@@ -76,14 +84,51 @@ criterion = { version = "0.5", features = ["html_reports"] }
 
 # no_std support
 heapless = "0.7"
-postcard = { version = "1.0", features = ["std", "alloc"] }
+postcard = { version = "1.0", features = ["use-std", "alloc"] }
+bincode = "1.3"
+zerocopy = { version = "0.7", features = ["derive"] }
+bytemuck = "1.14"
+embedded-hal = "1.0"
+embassy-sync = { version = "0.4", features = ["std"] }
+rustfft = "6.1"
+num-traits = "0.2"
+num-complex = "0.4"
+chrono = { version = "0.4.31", features = ["std", "serde"] }
+uuid = { version = "1.6", features = ["v4", "serde", "std"] }
+parking_lot = "0.12"
+image = "0.24"
+nifti = "0.5"
+dicom = { version = "0.10", features = ["std", "pixeldata", "transfer-syntax", "encoding"] }
+blake3 = "1.5"
+hex = "0.4"
+lz4_flex = "0.10"
+zstd = "0.13"
+snap = "1.1"
+crossbeam = "0.8"
+dashmap = "5.5"
+indexmap = "1.9"
+smallvec = "1.10"
+ahash = { version = "0.8", features = ["serde"] }
+bytes = "1.5"
+tempfile = "3.0"
+# hdf5 = "0.8"  # Requires system HDF5 installation
 
 # ZK-SNARK (parallel track)
 arkworks = { version = "0.4", features = ["std", "r1cs", "groth16", "bls12-381"] }
+ark-bn254 = { version = "0.4", features = ["std"] }
+ark-ec = { version = "0.4", features = ["std"] }
+ark-ff = { version = "0.4", features = ["std"] }
+ark-groth16 = { version = "0.4", features = ["std"] }
+ark-snark = "0.4"
+ark-r1cs-std = { version = "0.4", features = ["std"] }
+ark-relations = { version = "0.4", features = ["std"] }
+ark-serialize = { version = "0.4", features = ["std"] }
+ark-std = { version = "0.4", features = ["std"] }
+arkworks-gadgets = { version = "0.4", features = ["std"] }
 
-[workspace.exclude]
-# Exclude no_std crate from standard build
-# crates/tpt-cerebrum-stream is built separately with cross-compilation
+workspace.exclude = [
+    "crates/tpt-cerebrum-stream",  # Exclude no_std crate from standard build, built separately with cross-compilation
+]
 
 [profile.release]
 lto = true

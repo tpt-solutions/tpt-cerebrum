@@ -1,0 +1,108 @@
+# Pre-commit hooks mirroring CI checks locally
+# Install: pip install pre-commit && pre-commit install
+
+repos:
+  # Rust formatting and linting
+  - repo: https://github.com/rust-lang/rustfmt
+    rev: v1.75.0
+    hooks:
+      - id: rustfmt
+        name: cargo fmt
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+  - repo: https://github.com/rust-lang/clippy
+    rev: v1.75.0
+    hooks:
+      - id: clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+  # Cargo deny for licenses/advisories
+  - repo: https://github.com/EmbarkStudios/cargo-deny
+    rev: 0.14.0
+    hooks:
+      - id: cargo-deny
+        name: cargo deny
+        entry: cargo deny check advisories licenses bans sources
+        language: system
+        types: [rust]
+        pass_filenames: false
+        args: [--config, deny.toml]
+
+  # General file checks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        types: [rust, toml, yaml, yml, json, md, proto, py]
+      - id: end-of-file-fixer
+        types: [rust, toml, yaml, yml, json, md, proto, py]
+      - id: check-yaml
+        types: [yaml, yml]
+      - id: check-json
+        types: [json]
+      - id: check-toml
+        types: [toml]
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+
+  # Protobuf linting
+  - repo: https://github.com/bufbuild/buf
+    rev: v1.32.0
+    hooks:
+      - id: buf-lint
+        name: buf lint
+        entry: buf lint
+        language: system
+        types: [proto]
+        pass_filenames: false
+        args: [schemas/]
+
+  # Frontend checks (run in frontend directory)
+  - repo: local
+    hooks:
+      - id: frontend-typecheck
+        name: Frontend TypeScript check
+        entry: npx tsc --noEmit
+        language: system
+        types: [typescript, tsx]
+        pass_filenames: false
+        working_directory: frontend
+        require_serial: true
+
+      - id: frontend-lint
+        name: Frontend ESLint
+        entry: npm run lint
+        language: system
+        types: [typescript, tsx]
+        pass_filenames: false
+        working_directory: frontend
+        require_serial: true
+
+      - id: frontend-test
+        name: Frontend tests
+        entry: npm run test -- --run
+        language: system
+        types: [typescript, tsx]
+        pass_filenames: false
+        working_directory: frontend
+        require_serial: true
+
+  # Secrets detection
+  - repo: https://github.com/trufflesecurity/trufflehog
+    rev: v3.81.0
+    hooks:
+      - id: trufflehog
+        name: TruffleHog secrets scan
+        entry: trufflehog filesystem --no-verification --fail
+        language: system
+        types: [file]
+        exclude: ^(target/|node_modules/|\.git/)

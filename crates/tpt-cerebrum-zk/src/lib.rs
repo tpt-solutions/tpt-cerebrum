@@ -11,24 +11,19 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use anyhow::{Context, Result};
-use ark_bn254::{Bn254, Fr, G1Projective, G2Projective};
-use ark_ec::{AffineRepr, CurveGroup, VariableBaseMSM};
-use ark_ff::{Field, PrimeField, UniformRand};
+use anyhow::Result;
+use ark_bn254::{Bn254, Fr};
 use ark_groth16::{Groth16, Proof, ProvingKey, VerifyingKey, prepare_verifying_key};
 use ark_r1cs_std::{
     alloc::AllocVar,
     eq::EqGadget,
     fields::fp::FpVar,
-    groups::CurveVar,
     prelude::*,
-    uint8::UInt8,
 };
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
-use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
-use ark_std::rand::RngCore;
+use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
+use ark_snark::SNARK;
 use blake3::Hasher as Blake3Hasher;
 use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
@@ -95,8 +90,15 @@ pub struct ZkProof {
     pub metadata: HashMap<String, String>,
 }
 
+/// Circuits that expose their public inputs so proofs can be serialized and
+/// verified without re-synthesizing the constraint system.
+pub trait PublicInputs {
+    /// Returns the public input values in the order they are allocated.
+    fn public_inputs(&self) -> Vec<Fr>;
+}
+
 /// Circuit types for different proof statements
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CircuitType {
     /// Prove graph has exactly N edges
     EdgeCount,
@@ -184,7 +186,7 @@ impl ZkSystem {
     }
 
     /// Generate a proof for a circuit
-    pub fn prove<C: ConstraintSynthesizer<Fr> + Clone>(
+    pub fn prove<C: ConstraintSynthesizer<Fr> + Clone + PublicInputs>(
         &self,
         circuit_type: CircuitType,
         circuit: C,
@@ -192,6 +194,9 @@ impl ZkSystem {
         let keys = self.keys.read();
         let key_pair = keys.get(&circuit_type)
             .ok_or_else(|| ZkError::ProvingKeyError(format!("No keys for circuit type {:?}", circuit_type)))?;
+
+        let public_inputs = circuit.public_inputs();
+        let public_inputs_bytes = serialize_fr_vec(&public_inputs)?;
 
         let mut rng = ark_std::rand::thread_rng();
 
@@ -202,14 +207,11 @@ impl ZkSystem {
         let mut proof_bytes = Vec::new();
         proof.serialize_compressed(&mut proof_bytes)?;
 
-        // Extract public inputs from circuit (simplified)
-        let public_inputs = self.extract_public_inputs(&circuit)?;
-
         let zk_proof = ZkProof {
             proof_id: Uuid::new_v4().to_string(),
             circuit_type,
             proof: proof_bytes,
-            public_inputs,
+            public_inputs: public_inputs_bytes,
             verifying_key_hash: key_pair.verifying_key_hash.clone(),
             created_at: Utc::now(),
             metadata: HashMap::new(),
@@ -234,7 +236,7 @@ impl ZkSystem {
         let proof = Proof::<Bn254>::deserialize_compressed(&zk_proof.proof[..])?;
 
         // Deserialize public inputs
-        let public_inputs = self.deserialize_public_inputs(&zk_proof.public_inputs)?;
+        let public_inputs = deserialize_fr_vec(&zk_proof.public_inputs)?;
 
         // Prepare verifying key
         let pvk = prepare_verifying_key(&key_pair.verifying_key);
@@ -257,19 +259,19 @@ impl ZkSystem {
         hasher.update(bytes);
         hex::encode(hasher.finalize().as_bytes())
     }
+}
 
-    /// Extract public inputs from circuit (simplified)
-    fn extract_public_inputs<C: ConstraintSynthesizer<Fr>>(&self, _circuit: &C) -> Result<Vec<u8>> {
-        // In practice, this would extract the actual public inputs from the circuit
-        // For now, return empty
-        Ok(Vec::new())
-    }
+/// Serialize a vector of field elements for storage in a proof's public-input blob.
+fn serialize_fr_vec(v: &[Fr]) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    v.serialize_with_mode(&mut buf, Compress::Yes).map_err(|e| ZkError::SerializationError(e.to_string()))?;
+    Ok(buf)
+}
 
-    /// Deserialize public inputs
-    fn deserialize_public_inputs(&self, _bytes: &[u8]) -> Result<Vec<Fr>> {
-        // In practice, this would deserialize the public inputs
-        Ok(Vec::new())
-    }
+/// Deserialize a vector of field elements from a proof's public-input blob.
+fn deserialize_fr_vec(bytes: &[u8]) -> Result<Vec<Fr>> {
+    Ok(Vec::<Fr>::deserialize_with_mode(&bytes[..], Compress::Yes, Validate::Yes)
+        .map_err(|e| ZkError::SerializationError(e.to_string()))?)
 }
 
 /// Toy circuit: Prove a graph has exactly N edges without revealing the adjacency matrix
@@ -283,9 +285,17 @@ pub struct EdgeCountCircuit {
     pub num_nodes: usize,
 }
 
+impl PublicInputs for EdgeCountCircuit {
+    fn public_inputs(&self) -> Vec<Fr> {
+        // Each undirected edge appears once in the flattened upper-triangular
+        // adjacency, so the public statement is simply the edge count.
+        vec![Fr::from(self.expected_count as u64)]
+    }
+}
+
 impl ConstraintSynthesizer<Fr> for EdgeCountCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        let num_nodes = self.num_nodes;
+        let _num_nodes = self.num_nodes;
         let expected_count = Fr::from(self.expected_count as u64);
 
         // Allocate private adjacency matrix variables
@@ -302,10 +312,11 @@ impl ConstraintSynthesizer<Fr> for EdgeCountCircuit {
             sum += var;
         }
 
-        // For undirected graph, each edge appears twice in upper triangular
-        // So we constrain sum == 2 * expected_count
-        let expected_twice = FpVar::new_input(cs.clone(), || Ok(expected_count * Fr::from(2u64)))?;
-        sum.enforce_equal(&expected_twice)?;
+        // The flattened adjacency stores only the upper-triangular entries
+        // (i < j), so each undirected edge appears exactly once. The public
+        // statement is therefore: sum of entries == expected edge count.
+        let expected = FpVar::new_input(cs.clone(), || Ok(expected_count))?;
+        sum.enforce_equal(&expected)?;
 
         Ok(())
     }
@@ -326,14 +337,20 @@ pub struct ModularityCircuit {
     pub num_communities: usize,
 }
 
+impl PublicInputs for ModularityCircuit {
+    fn public_inputs(&self) -> Vec<Fr> {
+        vec![Fr::from(self.expected_modularity as u64)]
+    }
+}
+
 impl ConstraintSynthesizer<Fr> for ModularityCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        let num_nodes = self.num_nodes;
-        let num_communities = self.num_communities;
+        let _num_nodes = self.num_nodes;
+        let _num_communities = self.num_communities;
         let expected_q = Fr::from(self.expected_modularity as u64); // Scaled
 
         // Allocate adjacency matrix
-        let adj_vars: Vec<Vec<FpVar<Fr>>> = self.adjacency.iter()
+        let _adj_vars: Vec<Vec<FpVar<Fr>>> = self.adjacency.iter()
             .map(|row| row.iter()
                 .map(|&b| {
                     let val = if b { Fr::from(1u64) } else { Fr::from(0u64) };
@@ -344,7 +361,7 @@ impl ConstraintSynthesizer<Fr> for ModularityCircuit {
             .collect::<Result<Vec<_>, _>>()?;
 
         // Allocate community assignments
-        let comm_vars: Vec<FpVar<Fr>> = self.communities.iter()
+        let _comm_vars: Vec<FpVar<Fr>> = self.communities.iter()
             .map(|&c| FpVar::new_witness(cs.clone(), || Ok(Fr::from(c as u64))))
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -372,6 +389,12 @@ pub struct SmallWorldnessCircuit {
     pub num_nodes: usize,
 }
 
+impl PublicInputs for SmallWorldnessCircuit {
+    fn public_inputs(&self) -> Vec<Fr> {
+        vec![Fr::from(self.expected_sw as u64)]
+    }
+}
+
 impl ConstraintSynthesizer<Fr> for SmallWorldnessCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
         // Placeholder - real implementation would compute clustering coefficient and path length
@@ -395,6 +418,12 @@ pub struct RichClubCircuit {
     pub degree_threshold: usize,
 }
 
+impl PublicInputs for RichClubCircuit {
+    fn public_inputs(&self) -> Vec<Fr> {
+        vec![Fr::from(self.expected_rc as u64)]
+    }
+}
+
 impl ConstraintSynthesizer<Fr> for RichClubCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
         // Placeholder
@@ -411,7 +440,7 @@ pub mod benchmark {
     use std::time::Instant;
 
     /// Benchmark proving time for a circuit
-    pub fn benchmark_prove<C: ConstraintSynthesizer<Fr> + Clone>(
+    pub fn benchmark_prove<C: ConstraintSynthesizer<Fr> + Clone + PublicInputs>(
         zk_system: &ZkSystem,
         circuit_type: CircuitType,
         circuit: C,
@@ -515,7 +544,7 @@ pub fn run_feasibility_spike() -> Result<()> {
     // Setup (trusted setup)
     println!("Generating proving/verifying keys...");
     let start = Instant::now();
-    let key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone())?;
+        let _key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone())?;
     println!("Setup took: {:?}", start.elapsed());
 
     // Prove
@@ -568,7 +597,7 @@ mod tests {
             num_nodes,
         };
 
-        let key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone()).unwrap();
+        let _key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone()).unwrap();
         let proof = zk_system.prove(CircuitType::EdgeCount, circuit).unwrap();
         let valid = zk_system.verify(&proof).unwrap();
         assert!(valid);

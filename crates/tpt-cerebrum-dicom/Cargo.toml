@@ -18,7 +18,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 parking_lot = { workspace = true }
 nifti = "0.5"
-dicom = { version = "0.10", features = ["encoding", "pixeldata", "transfer-syntax"] }
+dicom = "0.10"
 ndarray = { workspace = true }
 nalgebra = { workspace = true }
 image = "0.24"

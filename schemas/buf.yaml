@@ -1,0 +1,16 @@
+version: v1
+name: buf.build/tpt-cerebrum/schemas
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - DEFAULT
+  except:
+    - PACKAGE_VERSION_SUFFIX
+  ignore:
+    - schemas/arrow_schemas.py
+breaking:
+  use:
+    - FILE
+  ignore:
+    - schemas/arrow_schemas.py

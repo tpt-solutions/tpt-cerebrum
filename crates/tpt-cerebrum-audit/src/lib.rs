@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use hex;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -477,13 +478,13 @@ pub struct ComplianceReport {
 /// Middleware for capability-verified audit logging
 pub struct AuditMiddleware {
     ledger: Arc<AuditLedger>,
-    capability_service: Arc<crate::capability::CapabilityService>,
+    capability_service: Arc<tpt_cerebrum_capability::CapabilityService>,
 }
 
 impl AuditMiddleware {
     pub fn new(
         ledger: Arc<AuditLedger>,
-        capability_service: Arc<crate::capability::CapabilityService>,
+        capability_service: Arc<tpt_cerebrum_capability::CapabilityService>,
     ) -> Self {
         Self { ledger, capability_service }
     }
@@ -491,9 +492,9 @@ impl AuditMiddleware {
     /// Verify capability and log audit event atomically
     pub async fn verify_and_log(
         &self,
-        token: &crate::capability::CapabilityToken,
-        resource_class: &crate::capability::DataClass,
-        action: crate::capability::Action,
+        token: &tpt_cerebrum_capability::CapabilityToken,
+        resource_class: &tpt_cerebrum_capability::DataClass,
+        action: tpt_cerebrum_capability::Action,
         subject_scope: Option<&str>,
         cohort_scope: Option<&str>,
         query_fingerprint: Option<String>,
@@ -513,7 +514,7 @@ impl AuditMiddleware {
                 query_fingerprint,
                 "denied".to_string(),
             )?;
-            return Err(crate::capability::CapabilityError::InsufficientScope {
+            return Err(tpt_cerebrum_capability::CapabilityError::InsufficientScope {
                 required: format!("{:?} on {:?}", action, resource_class),
                 actual: format!("{:?} on {:?}", token.action, token.resource_class),
             }.into());

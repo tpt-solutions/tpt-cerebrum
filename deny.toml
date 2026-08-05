@@ -1,0 +1,64 @@
+# cargo-deny configuration for license/advisory scanning
+# https://github.com/EmbarkStudios/cargo-deny
+
+[advisories]
+# Path to the advisory database
+db = "https://github.com/RustSec/advisory-db.git"
+# Path to the local cache
+path = "crates.io"
+# Ignore specific advisories (use sparingly)
+ignore = []
+
+[licenses]
+# Allow these licenses
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unlicense",
+    "Zlib",
+    "CC0-1.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause-Clear",
+]
+# Deny these licenses
+deny = [
+    "GPL-3.0",
+    "AGPL-3.0",
+    "LGPL-3.0",
+    "SSPL-1.0",
+    "Commons-Clause-1.0",
+]
+# Allow licenses for specific crates (for ZK crates with unusual licenses)
+allow-by-crate = {
+    # arkworks crates often have unusual license combinations
+    "ark-bn254" = ["MIT", "Apache-2.0"],
+    "ark-ec" = ["MIT", "Apache-2.0"],
+    "ark-ff" = ["MIT", "Apache-2.0"],
+    "ark-groth16" = ["MIT", "Apache-2.0"],
+    "ark-r1cs-std" = ["MIT", "Apache-2.0"],
+    "ark-relations" = ["MIT", "Apache-2.0"],
+    "ark-serialize" = ["MIT", "Apache-2.0"],
+    "ark-std" = ["MIT", "Apache-2.0"],
+    # halo2 crates if used
+    "halo2" = ["MIT", "Apache-2.0"],
+    "halo2-gadgets" = ["MIT", "Apache-2.0"],
+    "halo2-proofs" = ["MIT", "Apache-2.0"],
+}
+
+[bans]
+# Warn on multiple versions of the same crate
+multiple-versions = "warn"
+# Allow wildcard dependencies
+wildcards = "allow"
+# Deny specific crates
+deny = []
+
+[sources]
+# Allow crates from these sources
+allow = ["crates.io", "git"]
+# Deny specific sources
+deny = []

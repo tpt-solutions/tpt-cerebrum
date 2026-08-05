@@ -24,8 +24,10 @@ bytes = { workspace = true }
 blake3 = { workspace = true }
 zip = "0.6"
 nifti = "0.5"
-dicom = { version = "0.10", features = ["encoding", "pixeldata"] }
+dicom = "0.10"
+hex = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-tempfile = "3.0"
+tempfile = { workspace = true }

@@ -19,6 +19,7 @@ tracing = { workspace = true }
 axum = { version = "0.7", features = ["macros", "json", "multipart"] }
 tower = { version = "0.4", features = ["util"] }
 tower-http = { version = "0.5", features = ["cors", "trace", "add-extension"] }
+base64 = "0.21"
 tpt-cerebrum-core = { path = "../tpt-cerebrum-core" }
 tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
@@ -31,4 +32,4 @@ tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
 
 [dev-dependencies]
 proptest = { workspace = true }
-axum-test = "0.1"
+axum-test = "21.0"

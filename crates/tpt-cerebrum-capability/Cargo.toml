@@ -27,6 +27,7 @@ figment = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.6", features = ["serde", "v4", "fast-rng"] }
 base64 = { version = "0.21", features = ["std"] }
+parking_lot = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

@@ -27,6 +27,8 @@ sled = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.6", features = ["serde", "v4", "fast-rng"] }
 parking_lot = "0.12"
+hex = "0.4"
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 
 [dev-dependencies]
 proptest = { workspace = true }

@@ -30,4 +30,4 @@ bytes = { workspace = true }
 [dev-dependencies]
 proptest = { workspace = true }
 tempfile = "3.0"
-sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate", "test"] }
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "migrate"] }

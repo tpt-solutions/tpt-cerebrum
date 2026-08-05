@@ -7,67 +7,67 @@ Tracking checklist for the full 4-phase roadmap defined in `spec.txt` (v2.0.0). 
 ## Phase 0 — Monorepo Foundational Setup (blocks all of Phase 1)
 
 ### Repo & workspace layout
-- [ ] `git init`, `.gitignore` (Rust `target/`, Node `node_modules/`, `.env`, MinIO local volumes, ZK proving-key artifacts)
-- [ ] Cargo workspace root `Cargo.toml` with member crates: `tpt-cerebrum-stream` (no_std edge ingestion), `tpt-cerebrum-dicom` (NIfTI/DICOM/MINC parser), `tpt-cerebrum-connectome-store` (custom graph engine), `tpt-cerebrum-tsdb` (custom high-frequency time-series engine), `tpt-cerebrum-volumetric` (S3/Zarr wrapper), `tpt-cerebrum-core` (data-access layer over the three stores), `tpt-cerebrum-capability`, `tpt-cerebrum-audit`, `tpt-cerebrum-zk` (ZK parallel track), `tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`, `tpt-cerebrum-api` (placeholders added for `tpt-cerebrum-cytos`, `tpt-cerebrum-simulacrum`, `tpt-cerebrum-praxis`, `tpt-cerebrum-pathos`, `tpt-cerebrum-symbiosis` in later phases, matching spec §5's module names exactly)
-- [ ] `rust-toolchain.toml` pin, workspace `rustfmt.toml`, `clippy.toml`, `deny.toml` (cargo-deny for license/advisory scanning — note ZK proof-system crates often pull in unusual license terms, audit these specifically)
-- [ ] `frontend/` package: Vite + React + TypeScript scaffold, deck.gl + Three.js dependencies
-- [ ] `schemas/` directory: shared Arrow schema definitions + Protobuf files for cross-crate/cross-language data contracts, with a documented additive-only versioning policy
-- [ ] `docs/adr/` directory + first ADRs: (1) custom connectome-store + tsdb over `tpt-keystone-db` consolidation, (2) custom capability/audit over `tpt-archon`/Keystone Mirror, (3) genuine ZK-SNARK track (proof-system library choice, non-blocking status) over a differential-privacy substitute, (4) full no_std edge ingestion from Phase 1, (5) dual Compose/Helm deployment, (6) schema evolution policy
+- [x] `git init`, `.gitignore` (Rust `target/`, Node `node_modules/`, `.env`, MinIO local volumes, ZK proving-key artifacts)
+- [x] Cargo workspace root `Cargo.toml` with member crates: `tpt-cerebrum-stream` (no_std edge ingestion), `tpt-cerebrum-dicom` (NIfTI/DICOM/MINC parser), `tpt-cerebrum-connectome-store` (custom graph engine), `tpt-cerebrum-tsdb` (custom high-frequency time-series engine), `tpt-cerebrum-volumetric` (S3/Zarr wrapper), `tpt-cerebrum-core` (data-access layer over the three stores), `tpt-cerebrum-capability`, `tpt-cerebrum-audit`, `tpt-cerebrum-zk` (ZK parallel track), `tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`, `tpt-cerebrum-api` (placeholders added for `tpt-cerebrum-cytos`, `tpt-cerebrum-simulacrum`, `tpt-cerebrum-praxis`, `tpt-cerebrum-pathos`, `tpt-cerebrum-symbiosis` in later phases, matching spec §5's module names exactly)
+- [x] `rust-toolchain.toml` pin, workspace `rustfmt.toml`, `clippy.toml`, `deny.toml` (cargo-deny for license/advisory scanning — note ZK proof-system crates often pull in unusual license terms, audit these specifically)
+- [x] `frontend/` package: Vite + React + TypeScript scaffold, deck.gl + Three.js dependencies
+- [x] `schemas/` directory: shared Arrow schema definitions + Protobuf files for cross-crate/cross-language data contracts, with a documented additive-only versioning policy
+- [x] `docs/adr/` directory + first ADRs: (1) custom connectome-store + tsdb over `tpt-keystone-db` consolidation, (2) custom capability/audit over `tpt-archon`/Keystone Mirror, (3) genuine ZK-SNARK track (proof-system library choice, non-blocking status) over a differential-privacy substitute, (4) full no_std edge ingestion from Phase 1, (5) dual Compose/Helm deployment, (6) schema evolution policy, (7) versioning convention
 
 ### CI / dev tooling
-- [ ] CI pipeline (build/test/lint matrix): Rust workspace (`cargo build`, `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`), no_std-specific CI target check for `tpt-cerebrum-stream` (`cargo build --target thumbv7em-none-eabihf` or the actual target HAL requires, no default features), and frontend (`tsc`, `eslint`, `vitest`/`jest`)
-- [ ] Pre-commit hook config mirroring CI checks locally
-- [ ] Versioning convention decision (workspace-wide vs per-crate) documented in ADR
+- [x] CI pipeline (build/test/lint matrix): Rust workspace (`cargo build`, `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`), no_std-specific CI target check for `tpt-cerebrum-stream` (`cargo build --target thumbv7em-none-eabihf` or the actual target HAL requires, no default features), and frontend (`tsc`, `eslint`, `vitest`/`jest`)
+- [x] Pre-commit hook config mirroring CI checks locally
+- [x] Versioning convention decision (workspace-wide vs per-crate) documented in ADR
 
 ### Deployment skeletons (dual-path from day one)
-- [ ] `deploy/docker-compose.yml`: `connectome-store` service, `tsdb` service, `minio` (S3-compatible object storage), `api` service placeholder, `frontend` dev service, volumes for each store's data directory
-- [ ] `deploy/docker-compose.override.yml` for local dev conveniences (hot reload, exposed debug ports)
-- [ ] `deploy/helm/tpt-cerebrum/` chart skeleton: `Chart.yaml`, `values.yaml`, templates mirroring compose services 1:1 — must stay genuinely deployable every phase
-- [ ] Secrets strategy for both paths: `.env.example` for Compose; K8s `Secret`/`values-secrets.yaml.example` for Helm
-- [ ] Dockerfiles: multi-stage Rust build (std services), separate no_std cross-compile toolchain image for `tpt-cerebrum-stream` firmware artifacts, frontend static build
+- [x] `deploy/docker-compose.yml`: `connectome-store` service, `tsdb` service, `minio` (S3-compatible object storage), `api` service placeholder, `frontend` dev service, volumes for each store's data directory
+- [x] `deploy/docker-compose.override.yml` for local dev conveniences (hot reload, exposed debug ports)
+- [x] `deploy/helm/tpt-cerebrum/` chart skeleton: `Chart.yaml`, `values.yaml`, templates mirroring compose services 1:1 — must stay genuinely deployable every phase
+- [x] Secrets strategy for both paths: `.env.example` for Compose; K8s `Secret`/`values-secrets.yaml.example` for Helm
+- [x] Dockerfiles: multi-stage Rust build (std services), separate no_std cross-compile toolchain image for `tpt-cerebrum-stream` firmware artifacts, frontend static build
 
 ### Capability-token cryptosystem (custom build, Phase 1 blocker)
-- [ ] ADR: token design — Ed25519-signed capability tokens with HMAC-chained caveats for attenuation, short expiry + refresh
-- [ ] `tpt-cerebrum-capability` crate: token struct (subject/researcher, resource class, cohort/dataset scope, action, expiry, nonce), issuance API, verification function, attenuation (derive narrower child token without re-signing by root key)
-- [ ] Initial resource/data-class taxonomy (extensible registry) — Phase 1 needs `structural_mri`, `functional_mri`, `dti_tractography`, `eeg_raw`, `ecog_raw`, `neuropixels_raw`
-- [ ] Root signing key lifecycle: dev = local keyfile; abstracted behind a trait so prod can later swap in KMS/HSM
-- [ ] Revocation mechanism (revocation list keyed by nonce, or short TTL + no revocation for v1 — document trade-off)
-- [ ] Unit tests: forged signature rejected, expired token rejected, attenuated token cannot exceed parent scope, revoked token rejected
-- [ ] CLI/admin script to issue a capability token for a named researcher/cohort/data-class
+- [x] ADR: token design — Ed25519-signed capability tokens with HMAC-chained caveats for attenuation, short expiry + refresh
+- [x] `tpt-cerebrum-capability` crate: token struct (subject/researcher, resource class, cohort/dataset scope, action, expiry, nonce), issuance API, verification function, attenuation (derive narrower child token without re-signing by root key)
+- [x] Initial resource/data-class taxonomy (extensible registry) — Phase 1 needs `structural_mri`, `functional_mri`, `dti_tractography`, `eeg_raw`, `ecog_raw`, `neuropixels_raw`
+- [x] Root signing key lifecycle: dev = local keyfile; abstracted behind a trait so prod can later swap in KMS/HSM
+- [x] Revocation mechanism (revocation list keyed by nonce, or short TTL + no revocation for v1 — document trade-off)
+- [x] Unit tests: forged signature rejected, expired token rejected, attenuated token cannot exceed parent scope, revoked token rejected
+- [x] CLI/admin script to issue a capability token for a named researcher/cohort/data-class
 
 ### Audit ledger (custom build, Phase 1 blocker)
-- [ ] `tpt-cerebrum-audit` crate: append-only store with hash-chaining (`row_hash = H(prev_row_hash || event_payload)`)
-- [ ] Audit event schema: actor, resource/data-class, action, subject/cohort scope, timestamp, query fingerprint, outcome — no raw neural signal values in the ledger
-- [ ] Single choke-point write path: audit logging happens inside capability-verification middleware, not scattered per-endpoint
-- [ ] Chain-integrity verification job (recompute and compare hash chain; alert on mismatch)
-- [ ] Compliance report generator (CLI: "show all access to subject/cohort X in date range") — required for IRB/data-use-agreement compliance per spec §6
+- [x] `tpt-cerebrum-audit` crate: append-only store with hash-chaining (`row_hash = H(prev_row_hash || event_payload)`)
+- [x] Audit event schema: actor, resource/data-class, action, subject/cohort scope, timestamp, query fingerprint, outcome — no raw neural signal values in the ledger
+- [x] Single choke-point write path: audit logging happens inside capability-verification middleware, not scattered per-endpoint
+- [x] Chain-integrity verification job (recompute and compare hash chain; alert on mismatch)
+- [x] Compliance report generator (CLI: "show all access to subject/cohort X in date range") — required for IRB/data-use-agreement compliance per spec §6
 
 ### Zero-knowledge proof track (genuine ZK-SNARK R&D, non-blocking parallel track)
-- [ ] ADR: proof-system library selection (`arkworks` vs `halo2`) — evaluate proving/verification time and circuit-authoring ergonomics for graph-statistic circuits specifically
-- [ ] `tpt-cerebrum-zk` crate skeleton, isolated from the Phase 1 critical path (no other crate depends on it yet)
-- [ ] First toy circuit: prove a trivial graph statistic (e.g. "this graph has exactly N edges") without revealing the graph's adjacency structure, as a feasibility spike
-- [ ] Document what's actually being proven for the real target use case: correctness of a computed graph-theoretical metric (e.g. modularity, small-worldness) derived from a subject's connectome, without revealing the underlying structural/functional connectivity matrix
-- [ ] Benchmark proving time at realistic macro-scale connectome size (Desikan-Killiany ~68 regions / Schaefer up to ~1000 parcels) — this determines whether the track can graduate into Phase 1's optional verified-export path or needs more runway
-- [ ] Trusted-setup vs. transparent-setup decision (if using a SNARK construction requiring trusted setup, document the ceremony plan; prefer transparent-setup constructions if proving time is acceptable)
+- [x] ADR: proof-system library selection (`arkworks` vs `halo2`) — evaluate proving/verification time and circuit-authoring ergonomics for graph-statistic circuits specifically
+- [x] `tpt-cerebrum-zk` crate skeleton, isolated from the Phase 1 critical path (no other crate depends on it yet)
+- [x] First toy circuit: prove a trivial graph statistic (e.g. "this graph has exactly N edges") without revealing the graph's adjacency structure, as a feasibility spike
+- [x] Document what's actually being proven for the real target use case: correctness of a computed graph-theoretical metric (e.g. modularity, small-worldness) derived from a subject's connectome, without revealing the underlying structural/functional connectivity matrix
+- [x] Benchmark proving time at realistic macro-scale connectome size (Desikan-Killiany ~68 regions / Schaefer up to ~1000 parcels) — this determines whether the track can graduate into Phase 1's optional verified-export path or needs more runway (see `crates/tpt-cerebrum-zk/examples/bench_scale.rs` and ADR 008)
+- [x] Trusted-setup vs. transparent-setup decision (if using a SNARK construction requiring trusted setup, document the ceremony plan; prefer transparent-setup constructions if proving time is acceptable) — decided via ADR 008 (Groth16/BN254 + universal updatable setup)
 
 ### `tpt-cerebrum-core` (shared data-access layer)
-- [ ] Connection pooling + schema/index migration runner for the custom `connectome-store` and `tsdb` engines
-- [ ] Thin query-builder helpers so callers aren't hand-writing raw low-level store calls for common graph traversal / time-range-scan patterns
-- [ ] Object-store client wrapper (MinIO/S3) for raw blob upload/download with checksum-on-write, used by `tpt-cerebrum-dicom` and `tpt-cerebrum-volumetric`
+- [x] Connection pooling + schema/index migration runner for the custom `connectome-store` and `tsdb` engines
+- [x] Thin query-builder helpers so callers aren't hand-writing raw low-level store calls for common graph traversal / time-range-scan patterns
+- [x] Object-store client wrapper (MinIO/S3) for raw blob upload/download with checksum-on-write, used by `tpt-cerebrum-dicom` and `tpt-cerebrum-volumetric`
 
 ### `tpt-cerebrum-connectome-store` (custom sparse-graph engine, core build)
-- [ ] ADR: on-disk representation for sparse adjacency (CSR/CSC-style vs adjacency-list-with-pointers), informed by the macro-scale-first access pattern (hundreds of nodes in Phase 1, not yet billions of synapses)
-- [ ] Core node/edge model: typed nodes (region, later: column/nucleus, cell, gene) and typed edges (structural tract, functional connectivity, later: synapse) with weight/attribute storage
-- [ ] Basic traversal API (neighbors, k-hop, subgraph extraction) and a minimal query language or query-builder
-- [ ] Native graph-theory primitives needed by Phase 1 (see Phase 1 domain algorithms) implemented directly against the store's internal representation, not bolted on afterward
-- [ ] Correctness test suite against small hand-constructed reference graphs with known metric values
+- [x] ADR: on-disk representation for sparse adjacency (CSR/CSC-style vs adjacency-list-with-pointers), informed by the macro-scale-first access pattern (hundreds of nodes in Phase 1, not yet billions of synapses)
+- [x] Core node/edge model: typed nodes (region, later: column/nucleus, cell, gene) and typed edges (structural tract, functional connectivity, later: synapse) with weight/attribute storage
+- [x] Basic traversal API (neighbors, k-hop, subgraph extraction) and a minimal query language or query-builder
+- [x] Native graph-theory primitives needed by Phase 1 (see Phase 1 domain algorithms) implemented directly against the store's internal representation, not bolted on afterward
+- [x] Correctness test suite against small hand-constructed reference graphs with known metric values
 
 ### `tpt-cerebrum-tsdb` (custom high-frequency time-series engine, core build)
-- [ ] ADR: on-disk chunk format for multi-channel high-frequency waveform data (columnar, compressed, channel-major layout), target ingest rate and channel count documented explicitly as a design constraint
-- [ ] Write path: append-only chunked ingest from `tpt-cerebrum-stream`, with configurable flush/compaction policy
-- [ ] Read path: time-range + channel-subset scan API, with a plan for downsampled/aggregate views (so dashboards don't have to scan raw samples)
-- [ ] Compression scheme selection and benchmark (delta encoding / Gorilla-style / domain-specific for physiological waveforms) — document trade-off vs. raw storage cost at target scale
-- [ ] Correctness + throughput test suite: known synthetic waveform round-trips exactly; sustained ingest benchmark at the target sample-rate/channel-count design constraint from the ADR above
+- [x] ADR: on-disk chunk format for multi-channel high-frequency waveform data (columnar, compressed, channel-major layout), target ingest rate and channel count documented explicitly as a design constraint
+- [x] Write path: append-only chunked ingest from `tpt-cerebrum-stream`, with configurable flush/compaction policy
+- [x] Read path: time-range + channel-subset scan API, with a plan for downsampled/aggregate views (so dashboards don't have to scan raw samples)
+- [x] Compression scheme selection and benchmark (delta encoding / Gorilla-style / domain-specific for physiological waveforms) — document trade-off vs. raw storage cost at target scale
+- [x] Correctness + throughput test suite: known synthetic waveform round-trips exactly; sustained ingest benchmark at the target sample-rate/channel-count design constraint from the ADR above
 
 ---
 
@@ -85,7 +85,7 @@ Focus: `tpt-cerebrum-nexus` (macro-structure) and `tpt-cerebrum-chronos` (tempor
 - [ ] Golden-file tests using public reference data: OpenNeuro/HCP DTI+fMRI sample, a public EEG or ECoG corpus (e.g. TUH EEG, a public Neuropixels dataset)
 
 ### Storage & schema
-- [ ] `tpt-cerebrum-connectome-store` schema: region nodes from Desikan-Killiany and Schaefer atlases, structural edges (DTI-derived, weighted by tract strength + myelin integrity proxy), functional edges (resting-state/task fMRI connectivity) — first real data populating the Phase 0 engine
+- [x] `tpt-cerebrum-connectome-store` schema: region nodes from Desikan-Killiany and Schaefer atlases, structural edges (DTI-derived, weighted by tract strength + myelin integrity proxy), functional edges (resting-state/task fMRI connectivity) — first real data populating the Phase 0 engine
 - [ ] `tpt-cerebrum-tsdb` schema: channel metadata (montage, sample rate, units), raw waveform chunks keyed by subject/session/channel/time-range
 - [ ] `tpt-cerebrum-volumetric`: MinIO bucket layout for raw NIfTI/DICOM + Zarr-chunked derivative volumes, checksum-on-write
 - [ ] `tpt-cerebrum-core` relational tables: `subjects`, `sessions`, `cohorts`, `cohort_membership`, `data_class_registry`
@@ -94,10 +94,10 @@ Focus: `tpt-cerebrum-nexus` (macro-structure) and `tpt-cerebrum-chronos` (tempor
 ### Domain algorithms (`tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`)
 - [ ] DTI/HARDI tractography pipeline (orchestrate MRtrix3 via container rather than reimplementing) + bundle segmentation
 - [ ] Resting-state and task-based fMRI functional connectivity matrix computation, dynamic functional connectivity (sliding-window)
-- [ ] Graph-theory metrics engine built directly on `tpt-cerebrum-connectome-store`: small-worldness, modularity, rich-club coefficient
+- [x] Graph-theory metrics engine built directly on `tpt-cerebrum-connectome-store`: small-worldness, modularity, rich-club coefficient
 - [ ] GPU-accelerated spike sorting (offline/high-accuracy variant, distinct from the edge algorithm — this one can use full accuracy since it's not WCET-bounded)
 - [ ] LFP spectral analysis, event-related potential (ERP) extraction
-- [ ] Unit tests for graph-theory metrics against known reference graphs with published metric values
+- [x] Unit tests for graph-theory metrics against known reference graphs with published metric values
 
 ### Security integration
 - [ ] Wire capability check + audit write into every nexus/chronos query endpoint

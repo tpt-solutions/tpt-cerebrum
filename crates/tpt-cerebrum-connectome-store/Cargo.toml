@@ -1,14 +1,11 @@
 [package]
 name = "tpt-cerebrum-connectome-store"
-version = "0.1.0"
-edition = "2021"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
 description = "Custom sparse-graph engine for connectome data"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/tpt-solutions/tpt-cerebrum"
-
-[[bin]]
-name = "connectome-store"
-path = "src/main.rs"
 
 [dependencies]
 # Workspace dependencies
@@ -27,20 +24,25 @@ sled = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 config = { workspace = true }
 figment = { workspace = true }
-chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1.6", features = ["serde", "v4", "fast-rng"] }
-parking_lot = "0.12"
+chrono = { workspace = true }
+uuid = { workspace = true }
+parking_lot = { workspace = true }
 petgraph = { workspace = true }
 sprs = { workspace = true }
 nalgebra = { workspace = true }
 ndarray = { workspace = true }
 
 # Additional
-bincode = "1.3"
-lz4_flex = "0.10"
+bincode = { version = "1.3", features = [] }
+lz4_flex = { workspace = true }
 xxhash-rust = "0.8"
+ahash = { workspace = true }
+blake3 = { workspace = true }
+indexmap = { workspace = true }
+postcard = { workspace = true }
+smallvec = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
 criterion = { workspace = true }
-tempfile = "3.8"
+tempfile = { workspace = true }

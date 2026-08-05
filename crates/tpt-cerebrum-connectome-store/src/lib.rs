@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
-use bincode::{Decode, Encode};
 use blake3::Hasher as Blake3Hasher;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
@@ -25,7 +24,7 @@ use petgraph::visit::{EdgeRef, IntoNodeIdentifiers, NodeIndexable};
 use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
-use sprs::{CsMat, CsVec};
+use sprs::{CsMat, CsVec, TriMat};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -49,7 +48,7 @@ pub enum ConnectomeError {
 }
 
 /// Node types in the multi-scale connectome graph
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NodeType {
     Region,       // Macro: Desikan-Killiany, Schaefer atlas regions
     Column,       // Meso: Cortical columns
@@ -71,7 +70,7 @@ impl fmt::Display for NodeType {
 }
 
 /// Edge types in the connectome graph
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EdgeType {
     StructuralTract,      // DTI-derived white matter tracts
     FunctionalConnectivity, // fMRI-derived functional connectivity
@@ -95,7 +94,7 @@ impl fmt::Display for EdgeType {
 }
 
 /// Node attributes - flexible key-value store
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAttributes {
     pub atlas: Option<String>,           // e.g., "desikan-killiany", "schaefer-400"
     pub hemisphere: Option<String>,      // "left", "right"
@@ -123,7 +122,7 @@ impl Default for NodeAttributes {
 }
 
 /// Edge attributes - weighted, typed connections
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EdgeAttributes {
     pub weight: f32,                     // Connection strength
     pub myelin_integrity: Option<f32>,   // For structural tracts
@@ -151,7 +150,7 @@ impl Default for EdgeAttributes {
 }
 
 /// A node in the connectome graph
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectomeNode {
     pub id: String,                      // Unique identifier
     pub node_type: NodeType,
@@ -162,7 +161,7 @@ pub struct ConnectomeNode {
 }
 
 /// An edge in the connectome graph
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectomeEdge {
     pub source: String,
     pub target: String,
@@ -485,19 +484,16 @@ impl ConnectomeStore {
         let index_map = self.index_map.read();
         let n = index_map.len();
 
-        let mut triplets = Vec::new();
+        use sprs::TriMat;
+        let mut tri = TriMat::new((n, n));
         for edge in edges.iter() {
             if edge.edge_type == EdgeType::StructuralTract {
                 if let (Some(s), Some(t)) = (index_map.get(&edge.source), index_map.get(&edge.target)) {
-                    triplets.push((s, t, edge.attributes.weight));
+                    tri.add_triplet(s, t, edge.attributes.weight);
                 }
             }
         }
-
-        let csr = CsMat::new(
-            (n, n),
-            triplets.into_iter().map(|(r, c, v)| (r, c, v)).collect(),
-        );
+        let csr = tri.to_csr();
 
         *csr_guard = Some(csr.clone());
         *self.csr_dirty.write() = false;
@@ -516,19 +512,16 @@ impl ConnectomeStore {
         let index_map = self.index_map.read();
         let n = index_map.len();
 
-        let mut triplets = Vec::new();
+        use sprs::TriMat;
+        let mut tri = TriMat::new((n, n));
         for edge in edges.iter() {
             if edge.edge_type == EdgeType::FunctionalConnectivity {
                 if let (Some(s), Some(t)) = (index_map.get(&edge.source), index_map.get(&edge.target)) {
-                    triplets.push((s, t, edge.attributes.weight));
+                    tri.add_triplet(s, t, edge.attributes.weight);
                 }
             }
         }
-
-        let csr = CsMat::new(
-            (n, n),
-            triplets.into_iter().map(|(r, c, v)| (r, c, v)).collect(),
-        );
+        let csr = tri.to_csr();
 
         *csr_guard = Some(csr.clone());
         *self.csr_dirty.write() = false;
@@ -549,7 +542,7 @@ impl ConnectomeStore {
         let graph = self.to_petgraph(EdgeType::StructuralTract)?;
 
         let small_worldness = self.compute_small_worldness(&graph)?;
-        let modularity = self.compute_modularity(&structural_csr)?;
+        let modularity = self.compute_modularity()?;
         let rich_club = self.compute_rich_club_coefficient(&structural_csr)?;
 
         Ok(GraphMetrics {
@@ -610,11 +603,10 @@ impl ConnectomeStore {
         let node_indices: Vec<_> = graph.node_indices().collect();
         for i in 0..sample_size {
             for j in (i+1)..sample_size {
-                if let Some(path) = petgraph::algo::dijkstra(graph, node_indices[i], Some(node_indices[j]), |e| *e.weight()) {
-                    if let Some(&dist) = path.get(&node_indices[j]) {
-                        total_path_length += dist;
-                        path_count += 1;
-                    }
+                let dist_map = petgraph::algo::dijkstra(graph, node_indices[i], Some(node_indices[j]), |e| *e.weight());
+                if let Some(&dist) = dist_map.get(&node_indices[j]) {
+                    total_path_length += dist;
+                    path_count += 1;
                 }
             }
         }
@@ -657,23 +649,116 @@ impl ConnectomeStore {
         Ok(small_worldness)
     }
 
-    /// Compute modularity (Newman-Girvan)
-    fn compute_modularity(&self, csr: &CsMat<f32>) -> Result<f32> {
-        // Simplified modularity using Louvain-like approach
-        // For now, return a placeholder - full implementation would use community detection
-        let n = csr.rows();
+    /// Compute modularity (Newman-Girvan) using label-propagation community detection.
+    ///
+    /// Returns the standard Newman modularity `Q = Σ_c [ e_c − a_c² ]`, where `e_c` is the
+    /// fraction of total edge weight strictly inside community `c` and `a_c` is the fraction
+    /// of total edge weight incident to nodes in `c`. Computed over `StructuralTract` edges.
+    /// For graphs with clear community structure this yields a high positive value; for a
+    /// single undifferentiated community it approaches 0.
+    fn compute_modularity(&self) -> Result<f32> {
+        let edges = self.edges.read();
+        let index_map = self.index_map.read();
+        let n = index_map.len();
         if n == 0 {
             return Ok(0.0);
         }
 
-        let m = csr.nnz() as f32;
-        if m == 0.0 {
+        // Per-node weighted degree and total undirected edge weight (each edge counted once).
+        let mut degree = vec![0.0f32; n];
+        let mut total_weight = 0.0f32;
+        for e in edges.iter() {
+            if e.edge_type != EdgeType::StructuralTract {
+                continue;
+            }
+            if let (Some(s), Some(t)) = (index_map.get(&e.source), index_map.get(&e.target)) {
+                degree[s] += e.attributes.weight;
+                degree[t] += e.attributes.weight;
+                total_weight += e.attributes.weight;
+            }
+        }
+        if total_weight == 0.0 {
             return Ok(0.0);
         }
 
-        // Simple approximation: assume each node is its own community
-        // Real implementation would run community detection
-        Ok(0.3) // Placeholder
+        let communities = self.detect_communities(&edges, &index_map, n)?;
+
+        // e_c: internal edge weight per community (each edge counted once); a_c: degree sum.
+        let mut internal = std::collections::HashMap::<usize, f32>::new();
+        let mut tot = std::collections::HashMap::<usize, f32>::new();
+        for e in edges.iter() {
+            if e.edge_type != EdgeType::StructuralTract {
+                continue;
+            }
+            if let (Some(s), Some(t)) = (index_map.get(&e.source), index_map.get(&e.target)) {
+                if communities[s] == communities[t] {
+                    *internal.entry(communities[s]).or_insert(0.0) += e.attributes.weight;
+                }
+            }
+        }
+        for &c in communities.iter() {
+            *tot.entry(c).or_insert(0.0) += degree[c];
+        }
+
+        let two_m = 2.0 * total_weight;
+        let mut q = 0.0;
+        for (c, &e_c) in internal.iter() {
+            let a_c = tot[c] / two_m;
+            q += e_c / total_weight - a_c * a_c;
+        }
+        Ok(q)
+    }
+
+    /// Detect communities via asynchronous label propagation (deterministic tie-break).
+    /// Returns a community id per node index. Each node adopts the most frequent label
+    /// among its neighbours; ties are broken towards the smallest label id, which makes
+    /// the result deterministic. Iteration is capped to avoid pathological oscillation.
+    fn detect_communities(
+        &self,
+        edges: &[ConnectomeEdge],
+        index_map: &NodeIndexMap,
+        n: usize,
+    ) -> Result<Vec<usize>> {
+        // Undirected adjacency (neighbour node indices).
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for e in edges.iter() {
+            if e.edge_type != EdgeType::StructuralTract {
+                continue;
+            }
+            if let (Some(s), Some(t)) = (index_map.get(&e.source), index_map.get(&e.target)) {
+                adj[s].push(t);
+                adj[t].push(s);
+            }
+        }
+
+        let mut labels: Vec<usize> = (0..n).collect();
+        let mut changed = true;
+        let mut iterations = 0;
+        const MAX_ITERS: usize = 1000;
+        while changed && iterations < MAX_ITERS {
+            changed = false;
+            iterations += 1;
+            for i in 0..n {
+                if adj[i].is_empty() {
+                    continue;
+                }
+                let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+                for &nb in &adj[i] {
+                    *counts.entry(labels[nb]).or_insert(0) += 1;
+                }
+                // Most frequent label; ties broken by smallest label id.
+                let best = counts
+                    .into_iter()
+                    .max_by_key(|(lbl, cnt)| (*cnt, usize::MAX - *lbl))
+                    .map(|(lbl, _)| lbl)
+                    .unwrap();
+                if best != labels[i] {
+                    labels[i] = best;
+                    changed = true;
+                }
+            }
+        }
+        Ok(labels)
     }
 
     /// Compute rich-club coefficient
@@ -685,7 +770,7 @@ impl ConnectomeStore {
 
         // Compute degree for each node
         let mut degrees = vec![0usize; n];
-        for (row, col, _) in csr.iter() {
+        for (_, (row, col)) in csr.iter() {
             degrees[row] += 1;
             if row != col {
                 degrees[col] += 1;
@@ -704,15 +789,14 @@ impl ConnectomeStore {
 
         let rich_nodes: HashSet<_> = sorted_nodes[n - k..].iter().copied().collect();
         let mut rich_edges = 0;
-        let mut possible_rich_edges = 0;
 
-        for (row, col, _) in csr.iter() {
+        for (_, (row, col)) in csr.iter() {
             if rich_nodes.contains(&row) && rich_nodes.contains(&col) {
                 rich_edges += 1;
             }
         }
 
-        possible_rich_edges = k * (k - 1) / 2;
+        let possible_rich_edges = k * (k - 1) / 2;
         if possible_rich_edges == 0 {
             return Ok(0.0);
         }
@@ -778,7 +862,7 @@ impl Default for ConnectomeStore {
 }
 
 /// Graph data for serialization
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct GraphData {
     nodes: Vec<ConnectomeNode>,
     edges: Vec<ConnectomeEdge>,
@@ -1072,10 +1156,9 @@ mod tests {
 
     #[test]
     fn test_desikan_killiany_builder() {
-        let store = ConnectomeBuilder::new()
-            .add_desikan_killiany_regions()
-            .unwrap()
-            .build();
+        let mut builder = ConnectomeBuilder::new();
+        builder.add_desikan_killiany_regions().unwrap();
+        let store = builder.build();
 
         assert_eq!(store.node_count(), 68);
         let regions = store.get_nodes_by_type(NodeType::Region);
@@ -1206,5 +1289,83 @@ mod tests {
 
         assert_eq!(restored.node_count(), store.node_count());
         assert_eq!(restored.edge_count(), store.edge_count());
+    }
+
+    /// Build an in-memory store from a list of undirected edges (node ids `n{i}`).
+    fn build_store_with_edges(edges: &[(usize, usize)]) -> ConnectomeStore {
+        let store = ConnectomeStore::new();
+        let max_node = edges.iter().flat_map(|(a, b)| [*a, *b]).max().unwrap_or(0);
+        for i in 0..=max_node {
+            store.add_node(ConnectomeNode {
+                id: format!("n{i}"),
+                node_type: NodeType::Region,
+                label: format!("n{i}"),
+                attributes: NodeAttributes::default(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }).unwrap();
+        }
+        for &(a, b) in edges {
+            store.add_edge(ConnectomeEdge {
+                source: format!("n{a}"),
+                target: format!("n{b}"),
+                edge_type: EdgeType::StructuralTract,
+                attributes: EdgeAttributes { weight: 1.0, ..Default::default() },
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            }).unwrap();
+        }
+        store
+    }
+
+    /// Reference-graph test: two disjoint cliques have clear community structure,
+    /// so Newman modularity must be substantially positive (≈0.5 for two equal cliques).
+    #[test]
+    fn test_modularity_detects_two_communities() {
+        let mut edges = Vec::new();
+        for c in 0..2usize {
+            for i in 0..5 {
+                for j in (i + 1)..5 {
+                    edges.push((c * 5 + i, c * 5 + j));
+                }
+            }
+        }
+        let store = build_store_with_edges(&edges);
+        let metrics = store.compute_metrics().unwrap();
+        // Each K5 has degree 4; expected Q = 0.5. Allow tolerance for the
+        // label-propagation community detection.
+        assert!(
+            metrics.modularity > 0.4,
+            "expected high modularity for two disjoint cliques, got {}",
+            metrics.modularity
+        );
+    }
+
+    /// Reference-graph test: a single complete graph is one undifferentiated community,
+    /// so modularity must be near zero (Q = 0 exactly in the Newman formulation).
+    #[test]
+    fn test_modularity_single_community_near_zero() {
+        let mut edges = Vec::new();
+        for i in 0..8 {
+            for j in (i + 1)..8 {
+                edges.push((i, j));
+            }
+        }
+        let store = build_store_with_edges(&edges);
+        let metrics = store.compute_metrics().unwrap();
+        assert!(
+            metrics.modularity < 0.1 && metrics.modularity > -0.01,
+            "expected modularity near 0 for a single clique, got {}",
+            metrics.modularity
+        );
+    }
+
+    /// Reference-graph test: small-worldness is defined to be 0 for disconnected graphs.
+    #[test]
+    fn test_small_worldness_disconnected_is_zero() {
+        let edges = [(0usize, 1usize), (2, 3)]; // two separate components
+        let store = build_store_with_edges(&edges);
+        let metrics = store.compute_metrics().unwrap();
+        assert_eq!(metrics.small_worldness, 0.0);
     }
 }

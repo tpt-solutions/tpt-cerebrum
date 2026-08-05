@@ -25,6 +25,9 @@ ark-std = { workspace = true }
 arkworks-gadgets = { workspace = true }
 rand = { workspace = true }
 blake3 = { workspace = true }
+parking_lot = { workspace = true }
+hex = { workspace = true }
+ark-snark = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
