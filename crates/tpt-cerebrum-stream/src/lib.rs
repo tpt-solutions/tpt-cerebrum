@@ -59,7 +59,7 @@ pub enum StreamFormat {
 }
 
 /// Channel configuration
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChannelConfig {
     pub channel_id: u16,
     pub sample_rate: u32,
@@ -98,7 +98,7 @@ impl Default for StreamConfig {
 }
 
 /// A single sample packet (zero-copy compatible)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, AsBytes, FromBytes, FromZeroes, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AsBytes, FromBytes, FromZeroes, Serialize, Deserialize)]
 #[repr(C, packed)]
 pub struct SamplePacket {
     pub timestamp_ns: u64,
@@ -146,21 +146,42 @@ pub struct SpikeEvent {
     pub amplitude: f32,        // Peak amplitude in µV
     pub width_ms: f32,         // Spike width in ms
     pub snr: f32,              // Signal-to-noise ratio
+    #[serde(with = "serde_big_array::BigArray")]
     pub waveform: [i16; 64],   // Aligned waveform snippet (32 pre, 32 post)
+}
+
+impl Default for SpikeEvent {
+    fn default() -> Self {
+        Self {
+            timestamp_ns: 0,
+            channel_id: 0,
+            unit_id: 0,
+            amplitude: 0.0,
+            width_ms: 0.0,
+            snr: 0.0,
+            waveform: [0; 64],
+        }
+    }
 }
 
 /// Filter coefficients for FIR/IIR filters
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FilterCoefficients<const N: usize> {
-    pub b: [f32; N],  // Numerator coefficients
-    pub a: [f32; N],  // Denominator coefficients (a[0] = 1.0 for FIR)
+    pub b: Vec<f32, N>,  // Numerator coefficients
+    pub a: Vec<f32, N>,  // Denominator coefficients (a[0] = 1.0 for FIR)
     pub order: usize,
 }
 
 impl<const N: usize> Default for FilterCoefficients<N> {
     fn default() -> Self {
-        let mut b = [0.0f32; N];
-        let mut a = [0.0f32; N];
+        let mut b: Vec<f32, N> = Vec::new();
+        for _ in 0..N {
+            let _ = b.push(0.0f32);
+        }
+        let mut a: Vec<f32, N> = Vec::new();
+        for _ in 0..N {
+            let _ = a.push(0.0f32);
+        }
         b[0] = 1.0;
         a[0] = 1.0;
         Self { b, a, order: 0 }
@@ -211,14 +232,14 @@ impl<const N: usize> FirFilter<N> {
 /// Zero-allocation IIR filter (biquad cascade)
 pub struct IirFilter<const N: usize> {
     coeffs: FilterCoefficients<N>,
-    state: [f32; N * 2],  // Two states per section
+    state: alloc::vec::Vec<f32>,  // Two states per section
 }
 
 impl<const N: usize> IirFilter<N> {
     pub fn new(coeffs: FilterCoefficients<N>) -> Self {
         Self {
             coeffs,
-            state: [0.0f32; N * 2],
+            state: alloc::vec![0.0f32; N * 2],
         }
     }
 
@@ -250,7 +271,7 @@ impl<const N: usize> IirFilter<N> {
     }
 
     pub fn reset(&mut self) {
-        self.state = [0.0f32; N * 2];
+        self.state = alloc::vec![0.0f32; N * 2];
     }
 }
 
@@ -751,7 +772,7 @@ pub mod wire_protocol {
         payload: &P,
         sequence: u32,
     ) -> Result<heapless::Vec<u8, 4096>, StreamError> {
-        let payload_bytes = to_vec(payload).map_err(|_| StreamError::InvalidPacket)?;
+        let payload_bytes: heapless::Vec<u8, 4096> = to_vec(payload).map_err(|_| StreamError::InvalidPacket)?;
         let mut frame = heapless::Vec::new();
         
         let header = FrameHeader::new(message_type, payload_bytes.len() as u32, sequence);
@@ -775,7 +796,7 @@ pub mod wire_protocol {
             return Err(StreamError::InvalidPacket);
         }
 
-        let header = FrameHeader::from_bytes(&data[..FrameHeader::SIZE])
+        let header = FrameHeader::read_from(&data[..FrameHeader::SIZE])
             .ok_or(StreamError::InvalidPacket)?;
 
         if !header.verify(&data[FrameHeader::SIZE..]) {
@@ -926,7 +947,7 @@ pub mod neuropixels {
     }
 
     /// Parse Neuropixels binary data
-    pub fn parse_neuropixels_frame(data: &[u8], config: &NeuropixelsConfig) -> Result<Vec<SamplePacket>, StreamError> {
+    pub fn parse_neuropixels_frame(data: &[u8], config: &NeuropixelsConfig) -> Result<heapless::Vec<SamplePacket, 1024>, StreamError> {
         // Neuropixels frame structure varies by probe type
         // This is a simplified parser
         let bytes_per_sample = 2; // 16-bit samples

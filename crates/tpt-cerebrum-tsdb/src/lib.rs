@@ -16,12 +16,11 @@ use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
-use bincode::{Decode, Encode};
 use blake3::Hasher as Blake3Hasher;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use chrono::{DateTime, Utc};
 use crossbeam::queue::SegQueue;
-use lz4_flex::block::{compress as lz4_compress, decompress as lz4_decompress};
+use lz4_flex::block::{compress as lz4_block_compress, decompress as lz4_block_decompress};
 use parking_lot::{Mutex, RwLock};
 use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
@@ -33,7 +32,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
-use zstd::bulk::{compress as zstd_compress, decompress as zstd_decompress};
+use zstd::bulk::{compress as zstd_block_compress, decompress as zstd_block_decompress};
 
 /// Errors for TSDB operations
 #[derive(Error, Debug)]
@@ -50,12 +49,14 @@ pub enum TsdbError {
     SerializationError(String),
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
+    #[error("Channel already exists: {0}")]
+    ChannelExists(String),
     #[error("Configuration error: {0}")]
     ConfigError(String),
 }
 
 /// Compression algorithms supported
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompressionType {
     None,
     Lz4,
@@ -87,7 +88,7 @@ impl fmt::Display for CompressionType {
 }
 
 /// Channel metadata
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelMetadata {
     pub id: String,
     pub name: String,
@@ -99,7 +100,7 @@ pub struct ChannelMetadata {
     pub custom: AHashMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelType {
     Eeg,
     Ecog,
@@ -127,7 +128,7 @@ impl Default for ChannelMetadata {
 }
 
 /// A time-series chunk - columnar storage for a time range
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeSeriesChunk {
     pub chunk_id: String,
     pub subject_id: String,
@@ -142,7 +143,7 @@ pub struct TimeSeriesChunk {
 }
 
 /// Per-channel data within a chunk
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelData {
     pub channel_id: String,
     pub timestamps: Vec<i64>,            // Unix nanoseconds (delta-encoded in storage)
@@ -153,7 +154,7 @@ pub struct ChannelData {
 }
 
 /// Downsampled/aggregate view for fast dashboard queries
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AggregateView {
     pub view_id: String,
     pub source_chunk_id: String,
@@ -165,7 +166,7 @@ pub struct AggregateView {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum AggregationType {
     Mean,
     Min,
@@ -239,7 +240,7 @@ struct ChunkIndex {
     by_id: AHashMap<String, ChunkMetadata>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ChunkMetadata {
     chunk_id: String,
     subject_id: String,
@@ -277,7 +278,7 @@ impl TimeSeriesDb {
     pub fn register_channel(&self, metadata: ChannelMetadata) -> Result<()> {
         let mut channels = self.channels.write();
         if channels.contains_key(&metadata.id) {
-            return Err(TsdbError::ChannelNotFound(format!("Channel already exists: {}", metadata.id)).into());
+            return Err(TsdbError::ChannelExists(format!("Channel already exists: {}", metadata.id)).into());
         }
         channels.insert(metadata.id.clone(), metadata);
         Ok(())
@@ -428,7 +429,7 @@ impl TimeSeriesDb {
             sample_count: chunk_buffer.sample_count,
             channels: channel_data,
             compression: self.config.compression,
-            checksum,
+            checksum: checksum.clone(),
             created_at: Utc::now(),
         };
 
@@ -458,7 +459,7 @@ impl TimeSeriesDb {
             .entry(chunk_buffer.session_id.clone())
             .or_default()
             .push(metadata.clone());
-        index.by_id.insert(chunk_id, metadata);
+        index.by_id.insert(chunk_id.clone(), metadata);
 
         // Generate aggregate views if enabled
         if self.config.enable_aggregate_views {
@@ -536,9 +537,9 @@ impl TimeSeriesDb {
                 }
                 Ok((delta_ts, pred_vals, CompressionType::PhysioDelta))
             }
-            CompressionType::Lz4 | CompressionType::Zstd | CompressionType::Snap => {
-                // These are applied at chunk level, not per-channel
-                Ok((timestamps.to_vec(), values.to_vec(), CompressionType::None))
+            ct @ (CompressionType::Lz4 | CompressionType::Zstd | CompressionType::Snap) => {
+                // Applied at chunk level; preserve the requested compression type
+                Ok((timestamps.to_vec(), values.to_vec(), ct))
             }
         }
     }
@@ -654,11 +655,15 @@ impl TimeSeriesDb {
             let window = (ts - start_window) / window_ns as i64;
             let window_start = start_window + window * window_ns as i64;
 
-            *window_sums.entry(window_start).or_insert(0.0) += val as f64;
+            let sum = window_sums.entry(window_start).or_insert(0.0);
+            *sum += val as f64;
             *window_counts.entry(window_start).or_insert(0) += 1;
-            window_mins.entry(window_start).and_modify(|m| *m = m.min(val)).or_insert(val);
-            window_maxs.entry(window_start).and_modify(|m| *m = m.max(val)).or_insert(val);
-            window_sq_sums.entry(window_start).or_insert(0.0) += (val as f64) * (val as f64);
+            let m = window_mins.entry(window_start).or_insert(val);
+            *m = m.min(val);
+            let m = window_maxs.entry(window_start).or_insert(val);
+            *m = m.max(val);
+            let sq = window_sq_sums.entry(window_start).or_insert(0.0);
+            *sq += (val as f64) * (val as f64);
         }
 
         let mut agg_timestamps = Vec::new();
@@ -765,8 +770,8 @@ impl TimeSeriesDb {
                     let (f_ts, f_vals): (Vec<_>, Vec<_>) = filtered.into_iter().unzip();
                     channel_results.entry(ch_data.channel_id)
                         .and_modify(|(existing_ts, existing_vals)| {
-                            existing_ts.extend(f_ts);
-                            existing_vals.extend(f_vals);
+                            existing_ts.extend(f_ts.clone());
+                            existing_vals.extend(f_vals.clone());
                         })
                         .or_insert((f_ts, f_vals));
                 }
@@ -944,23 +949,23 @@ pub mod compression {
     use super::*;
 
     /// Compress bytes with LZ4
-    pub fn lz4_compress(data: &[u8], level: i32) -> Result<Vec<u8>> {
-        Ok(lz4_compress(data, level as usize))
+    pub fn lz4_compress(data: &[u8], _level: i32) -> Result<Vec<u8>> {
+        Ok(lz4_block_compress(data))
     }
 
     /// Decompress LZ4 bytes
     pub fn lz4_decompress(data: &[u8], original_size: usize) -> Result<Vec<u8>> {
-        Ok(lz4_decompress(data, original_size)?)
+        Ok(lz4_block_decompress(data, original_size)?)
     }
 
     /// Compress bytes with Zstd
     pub fn zstd_compress(data: &[u8], level: i32) -> Result<Vec<u8>> {
-        Ok(zstd_compress(data, level)?)
+        Ok(zstd_block_compress(data, level)?)
     }
 
     /// Decompress Zstd bytes
     pub fn zstd_decompress(data: &[u8], original_size: usize) -> Result<Vec<u8>> {
-        Ok(zstd_decompress(data, original_size)?)
+        Ok(zstd_block_decompress(data, original_size)?)
     }
 
     /// Compress bytes with Snappy

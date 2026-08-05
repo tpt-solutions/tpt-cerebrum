@@ -52,7 +52,6 @@ pub enum CoreError {
 }
 
 /// Configuration for the core data access layer
-#[derive(Debug, Clone)]
 pub struct CoreConfig {
     pub database_url: String,
     pub max_connections: u32,
@@ -242,7 +241,7 @@ impl CerebrumCore {
         // Check action is allowed
         let token_action = token.effective_action();
         let action_enum = Action::from_str(action);
-        if !token_action_allows(token_action, &action_enum) {
+        if !token_action_allows(&token_action, &action_enum) {
             return Err(CoreError::Unauthorized(format!(
                 "Token action {:?} doesn't allow {:?}", token_action, action_enum
             )).into());
@@ -273,7 +272,7 @@ impl CerebrumCore {
             query_fp,
             outcome,
         );
-        self.audit_ledger.append(event).await?;
+        self.audit_ledger.append_event(&event).await?;
 
         Ok(())
     }
@@ -291,23 +290,22 @@ impl CerebrumCore {
         self.verify_and_audit(token, "subject", "write", None, None, None, AuditOutcome::Success).await?;
 
         let mut tx = self.pg_pool.begin().await?;
-        let subject = sqlx::query_as!(
-            Subject,
+        let subject = sqlx::query_as::<_, Subject>(
             r#"
             INSERT INTO subjects (id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at
             "#,
-            subject.id,
-            subject.external_id,
-            subject.species,
-            subject.strain,
-            subject.sex,
-            subject.date_of_birth,
-            subject.genotype,
-            subject.created_at,
-            subject.updated_at
         )
+        .bind(&subject.id)
+        .bind(&subject.external_id)
+        .bind(&subject.species)
+        .bind(&subject.strain)
+        .bind(&subject.sex)
+        .bind(subject.date_of_birth)
+        .bind(&subject.genotype)
+        .bind(subject.created_at)
+        .bind(subject.updated_at)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -325,11 +323,10 @@ impl CerebrumCore {
             return Ok(Some(subject.clone()));
         }
 
-        let subject = sqlx::query_as!(
-            Subject,
+        let subject = sqlx::query_as::<_, Subject>(
             "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects WHERE id = $1",
-            subject_id
         )
+        .bind(subject_id)
         .fetch_optional(&self.pg_pool)
         .await?;
 
@@ -351,8 +348,7 @@ impl CerebrumCore {
         self.verify_and_audit(token, "subject", "read", cohort_id, None, None, AuditOutcome::Success).await?;
 
         let subjects = if let Some(cohort) = cohort_id {
-            sqlx::query_as!(
-                Subject,
+            sqlx::query_as::<_, Subject>(
                 r#"
                 SELECT s.id, s.external_id, s.species, s.strain, s.sex, s.date_of_birth, s.genotype, s.created_at, s.updated_at
                 FROM subjects s
@@ -361,19 +357,18 @@ impl CerebrumCore {
                 ORDER BY s.created_at DESC
                 LIMIT $2 OFFSET $3
                 "#,
-                cohort,
-                limit,
-                offset
             )
+            .bind(cohort)
+            .bind(limit)
+            .bind(offset)
             .fetch_all(&self.pg_pool)
             .await?
         } else {
-            sqlx::query_as!(
-                Subject,
+            sqlx::query_as::<_, Subject>(
                 "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-                limit,
-                offset
             )
+            .bind(limit)
+            .bind(offset)
             .fetch_all(&self.pg_pool)
             .await?
         };
@@ -394,22 +389,21 @@ impl CerebrumCore {
         self.verify_and_audit(token, "session", "write", None, Some(&session.subject_id), None, AuditOutcome::Success).await?;
 
         let mut tx = self.pg_pool.begin().await?;
-        let session = sqlx::query_as!(
-            Session,
+        let session = sqlx::query_as::<_, Session>(
             r#"
             INSERT INTO sessions (id, subject_id, session_type, start_time, end_time, description, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id, subject_id, session_type, start_time, end_time, description, created_at, updated_at
             "#,
-            session.id,
-            session.subject_id,
-            session.session_type,
-            session.start_time,
-            session.end_time,
-            session.description,
-            session.created_at,
-            session.updated_at
         )
+        .bind(&session.id)
+        .bind(&session.subject_id)
+        .bind(&session.session_type)
+        .bind(session.start_time)
+        .bind(session.end_time)
+        .bind(&session.description)
+        .bind(session.created_at)
+        .bind(session.updated_at)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -426,11 +420,10 @@ impl CerebrumCore {
             return Ok(Some(session.clone()));
         }
 
-        let session = sqlx::query_as!(
-            Session,
+        let session = sqlx::query_as::<_, Session>(
             "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE id = $1",
-            session_id
         )
+        .bind(session_id)
         .fetch_optional(&self.pg_pool)
         .await?;
 
@@ -451,13 +444,12 @@ impl CerebrumCore {
     ) -> Result<Vec<Session>> {
         self.verify_and_audit(token, "session", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
 
-        let sessions = sqlx::query_as!(
-            Session,
+        let sessions = sqlx::query_as::<_, Session>(
             "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE subject_id = $1 ORDER BY start_time DESC LIMIT $2 OFFSET $3",
-            subject_id,
-            limit,
-            offset
         )
+        .bind(subject_id)
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&self.pg_pool)
         .await?;
 
@@ -477,19 +469,18 @@ impl CerebrumCore {
         self.verify_and_audit(token, "cohort", "write", None, None, None, AuditOutcome::Success).await?;
 
         let mut tx = self.pg_pool.begin().await?;
-        let cohort = sqlx::query_as!(
-            Cohort,
+        let cohort = sqlx::query_as::<_, Cohort>(
             r#"
             INSERT INTO cohorts (id, name, description, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING id, name, description, created_at, updated_at
             "#,
-            cohort.id,
-            cohort.name,
-            cohort.description,
-            cohort.created_at,
-            cohort.updated_at
         )
+        .bind(&cohort.id)
+        .bind(&cohort.name)
+        .bind(&cohort.description)
+        .bind(cohort.created_at)
+        .bind(cohort.updated_at)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -508,18 +499,17 @@ impl CerebrumCore {
     ) -> Result<CohortMembership> {
         self.verify_and_audit(token, "cohort", "write", Some(cohort_id), Some(subject_id), None, AuditOutcome::Success).await?;
 
-        let membership = sqlx::query_as!(
-            CohortMembership,
+        let membership = sqlx::query_as::<_, CohortMembership>(
             r#"
             INSERT INTO cohort_memberships (cohort_id, subject_id, added_at, added_by)
             VALUES ($1, $2, $3, $4)
             RETURNING cohort_id, subject_id, added_at, added_by
             "#,
-            cohort_id,
-            subject_id,
-            Utc::now(),
-            added_by
         )
+        .bind(cohort_id)
+        .bind(subject_id)
+        .bind(Utc::now())
+        .bind(added_by)
         .fetch_one(&self.pg_pool)
         .await?;
 
@@ -534,8 +524,7 @@ impl CerebrumCore {
     ) -> Result<Vec<Subject>> {
         self.verify_and_audit(token, "cohort", "read", Some(cohort_id), None, None, AuditOutcome::Success).await?;
 
-        let subjects = sqlx::query_as!(
-            Subject,
+        let subjects = sqlx::query_as::<_, Subject>(
             r#"
             SELECT s.id, s.external_id, s.species, s.strain, s.sex, s.date_of_birth, s.genotype, s.created_at, s.updated_at
             FROM subjects s
@@ -543,8 +532,8 @@ impl CerebrumCore {
             WHERE cm.cohort_id = $1
             ORDER BY s.created_at DESC
             "#,
-            cohort_id
         )
+        .bind(cohort_id)
         .fetch_all(&self.pg_pool)
         .await?;
 
@@ -563,19 +552,18 @@ impl CerebrumCore {
     ) -> Result<DataClassRegistry> {
         self.verify_and_audit(token, "data_class_registry", "write", None, None, None, AuditOutcome::Success).await?;
 
-        let class = sqlx::query_as!(
-            DataClassRegistry,
+        let class = sqlx::query_as::<_, DataClassRegistry>(
             r#"
             INSERT INTO data_class_registry (class_name, description, requires_irb, retention_days, created_at)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING class_name, description, requires_irb, retention_days, created_at
             "#,
-            class.class_name,
-            class.description,
-            class.requires_irb,
-            class.retention_days,
-            class.created_at
         )
+        .bind(&class.class_name)
+        .bind(&class.description)
+        .bind(class.requires_irb)
+        .bind(class.retention_days)
+        .bind(class.created_at)
         .fetch_one(&self.pg_pool)
         .await?;
 
@@ -586,9 +574,8 @@ impl CerebrumCore {
     pub async fn list_data_classes(&self, token: &CapabilityToken) -> Result<Vec<DataClassRegistry>> {
         self.verify_and_audit(token, "data_class_registry", "read", None, None, None, AuditOutcome::Success).await?;
 
-        let classes = sqlx::query_as!(
-            DataClassRegistry,
-            "SELECT class_name, description, requires_irb, retention_days, created_at FROM data_class_registry ORDER BY class_name"
+        let classes = sqlx::query_as::<_, DataClassRegistry>(
+            "SELECT class_name, description, requires_irb, retention_days, created_at FROM data_class_registry ORDER BY class_name",
         )
         .fetch_all(&self.pg_pool)
         .await?;
@@ -844,16 +831,11 @@ impl CerebrumCore {
 }
 
 /// Helper to check if token action allows requested action
-fn token_action_allows(token_action: &Action, requested: &Action) -> bool {
-    let hierarchy = |a: &Action| match a {
-        Action::Read => 0,
-        Action::Query => 1,
-        Action::Write => 2,
-        Action::Export => 3,
-        Action::Admin => 4,
-        Action::Custom(_) => 5,
-    };
-    hierarchy(token_action) >= hierarchy(requested)
+fn token_action_allows(token_action: &Action, requested: &Option<Action>) -> bool {
+    match requested {
+        Some(req) => token_action.implies(req),
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -877,10 +859,7 @@ mod tests {
             tsdb_config: TsdbConfig::default(),
             volumetric_config: VolumetricConfig::default(),
             audit_config: AuditConfig::default(),
-            capability_verifier: CapabilityVerifier::new(
-                RootKeyPair::generate().verifying_key().clone(),
-                vec![0u8; 32],
-            ),
+            capability_verifier: CapabilityVerifier::new(RootKeyPair::generate()),
         };
     }
 }

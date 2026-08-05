@@ -12,18 +12,19 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use aws_config::BehaviorVersion;
+use aws_sdk_s3::config::Region;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client as S3Client;
 use blake3::Hasher as Blake3Hasher;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use dicom::object::{open_file, OpenFileOptions};
-use dicom::tags;
 use hex;
-use nifti::{NiftiObject, NiftiObjectSlice, InMemNiftiVolume};
-use yoke::cartable_ptr::CartablePointerLike;
+use nifti::{NiftiObject, InMemNiftiVolume};
 use object_store::path::Path as ObjectPath;
 use object_store::ObjectStore;
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile;
@@ -51,9 +52,9 @@ pub enum VolumetricError {
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
     #[error("DICOM error: {0}")]
-    DicomError(#[from] dicom::Error),
+    DicomError(#[from] Box<dyn std::error::Error + Send + Sync>),
     #[error("NIfTI error: {0}")]
-    NiftiError(#[from] nifti::Error),
+    NiftiError(#[from] nifti::NiftiError),
     #[error("ZIP error: {0}")]
     ZipError(#[from] zip::result::ZipError),
     #[error("Configuration error: {0}")]
@@ -377,8 +378,8 @@ impl VolumetricStore {
         let mut result = vec![0.0f32; (x_range.1 - x_range.0) * (y_range.1 - y_range.0) * (z_range.1 - z_range.0)];
 
         for cx in chunks_x {
-            for cy in chunks_y {
-                for cz in chunks_z {
+            for cy in chunks_y.clone() {
+                for cz in chunks_z.clone() {
                     let chunk_key = format!("{}/{}/{}/{}", zarr_key, cx, cy, cz);
                     let response = self.s3_client.get_object()
                         .bucket(&self.config.bucket)
@@ -520,7 +521,7 @@ impl VolumetricStore {
         match self.config.zarr_compression.id.as_str() {
             "blosc" => {
                 // Use lz4 as approximation for blosc
-                Ok(lz4_flex::block::compress(&bytes, self.config.zarr_compression.level.unwrap_or(5) as usize))
+                Ok(lz4_flex::block::compress(&bytes))
             }
             "zstd" => {
                 Ok(zstd::bulk::compress(&bytes, self.config.zarr_compression.level.unwrap_or(3))?)

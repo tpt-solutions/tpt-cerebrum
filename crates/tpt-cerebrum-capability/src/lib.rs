@@ -120,43 +120,81 @@ impl DataClass {
 }
 
 /// Actions allowed on resources
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Action {
     Read,
+    Query,
     Write,
-    Admin,
+    Export,
     Delete,
+    Admin,
+    Custom(String),
 }
 
 impl Action {
+    /// Privilege rank used for implication checks
+    fn rank(&self) -> u8 {
+        match self {
+            Action::Read => 0,
+            Action::Query => 1,
+            Action::Write => 2,
+            Action::Export => 3,
+            Action::Delete => 4,
+            Action::Admin => 5,
+            Action::Custom(_) => 6,
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Action::Read => "read",
+            Action::Query => "query",
             Action::Write => "write",
-            Action::Admin => "admin",
+            Action::Export => "export",
             Action::Delete => "delete",
+            Action::Admin => "admin",
+            Action::Custom(s) => s,
         }
     }
 
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "read" => Some(Action::Read),
+            "query" => Some(Action::Query),
             "write" => Some(Action::Write),
-            "admin" => Some(Action::Admin),
+            "export" => Some(Action::Export),
             "delete" => Some(Action::Delete),
+            "admin" => Some(Action::Admin),
+            other if !other.is_empty() => Some(Action::Custom(other.to_string())),
             _ => None,
         }
     }
 
-    /// Check if this action implies another (for attenuation)
-    pub fn implies(&self, other: Action) -> bool {
-        match (self, other) {
-            (Action::Admin, _) => true,
-            (Action::Write, Action::Read) => true,
-            (a, b) if *a == b => true,
-            _ => false,
+    /// Check if this action implies another (for attenuation / authorization)
+    pub fn implies(&self, other: &Action) -> bool {
+        match self {
+            Action::Admin => true,
+            Action::Custom(_) => false,
+            _ => self.rank() >= other.rank(),
         }
     }
+}
+
+/// Resource class taxonomy exposed to the integration layer.
+///
+/// Aliased to [`DataClass`] so existing data-class identifiers remain valid
+/// while consumers import `ResourceClass` as the remediation plan specifies.
+pub type ResourceClass = DataClass;
+
+/// Attenuation/verification scope attached to a capability token.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Scope {
+    /// Cohort scope (optional)
+    pub cohort: Option<String>,
+    /// Subject scope (optional)
+    pub subject: Option<String>,
+    /// Dataset scope (optional)
+    pub dataset: Option<String>,
 }
 
 /// Capability token with Ed25519 signature and HMAC-chained caveats
@@ -234,7 +272,7 @@ impl CapabilityToken {
 
         // Check attenuation rules
         let new_resource = resource_class.unwrap_or_else(|| self.resource_class.clone());
-        let new_action = action.unwrap_or(self.action);
+        let new_action = action.unwrap_or_else(|| self.action.clone());
 
         // Resource class must be same or more specific (for now, same only)
         if new_resource != self.resource_class {
@@ -244,7 +282,7 @@ impl CapabilityToken {
         }
 
         // Action must be implied by parent
-        if !self.action.implies(new_action) {
+        if !self.action.implies(&new_action) {
             return Err(CapabilityError::AttenuationNotAllowed(
                 format!("Action {} not implied by parent action {}", new_action.as_str(), self.action.as_str()),
             ).into());
@@ -372,7 +410,7 @@ impl CapabilityToken {
         if self.resource_class != *resource {
             return false;
         }
-        if !self.action.implies(action) {
+        if !self.action.implies(&action) {
             return false;
         }
         if let (Some(req), Some(have)) = (cohort, &self.cohort_scope) {
@@ -387,6 +425,35 @@ impl CapabilityToken {
         }
         true
     }
+
+    /// Deserialize a token from a base64 string (alias for [`CapabilityToken::from_string`])
+    pub fn from_base64(s: &str) -> Result<Self> {
+        Self::from_string(s)
+    }
+
+    /// Serialize a token to a base64 string (alias for [`CapabilityToken::to_string`])
+    pub fn to_base64(&self) -> Result<String> {
+        self.to_string()
+    }
+
+    /// Effective resource class this token grants access to
+    pub fn effective_resource_class(&self) -> ResourceClass {
+        self.resource_class.clone()
+    }
+
+    /// Effective action this token grants
+    pub fn effective_action(&self) -> Action {
+        self.action.clone()
+    }
+
+    /// Effective scope (cohort/subject/dataset) this token grants
+    pub fn effective_scope(&self) -> Scope {
+        Scope {
+            cohort: self.cohort_scope.clone(),
+            subject: None,
+            dataset: self.dataset_scope.clone(),
+        }
+    }
 }
 
 /// Root signing key management
@@ -399,7 +466,6 @@ pub struct RootKeyPair {
 impl RootKeyPair {
     /// Generate a new root key pair
     pub fn generate() -> Self {
-        let mut csprng = OsRng;
         let signing_key = SigningKey::from_bytes(&OsRng.gen::<[u8; 32]>());
         let verifying_key = signing_key.verifying_key();
         Self { signing_key, verifying_key }
@@ -535,6 +601,58 @@ impl CapabilityService {
     }
 }
 
+/// Capability verifier used by the integration layer (`core`/`api`).
+///
+/// Wraps the root key pair and a revocation list, exposing the verify/attenuate
+/// surface the rest of the workspace depends on.
+#[derive(Clone)]
+pub struct CapabilityVerifier {
+    root_key: Arc<RootKeyPair>,
+    revocation_list: RevocationList,
+}
+
+impl CapabilityVerifier {
+    /// Construct a verifier from a root key pair
+    pub fn new(root_key: RootKeyPair) -> Self {
+        Self {
+            root_key: Arc::new(root_key),
+            revocation_list: RevocationList::new(),
+        }
+    }
+
+    /// Verify a capability token (signature + revocation)
+    pub fn verify(&self, token: &CapabilityToken) -> Result<()> {
+        if self.revocation_list.is_revoked(&token.token_id) {
+            return Err(CapabilityError::Revoked.into());
+        }
+        token.verify(self.root_key.verifying_key())
+    }
+
+    /// Attenuate a token to a narrower resource class / action / scope
+    pub fn attenuate(
+        &self,
+        token: &CapabilityToken,
+        resource_class: ResourceClass,
+        action: Option<Action>,
+        scope: Scope,
+    ) -> Result<CapabilityToken> {
+        self.verify(token)?;
+        token.attenuate(
+            Some(resource_class),
+            action,
+            scope.cohort,
+            scope.dataset,
+            Duration::from_secs(3600),
+            self.root_key.verifying_key(),
+        )
+    }
+
+    /// Get the root verifying key (for distribution to verifiers)
+    pub fn verifying_key(&self) -> &VerifyingKey {
+        self.root_key.verifying_key()
+    }
+}
+
 /// CLI for admin token issuance
 #[derive(clap::Parser)]
 #[command(name = "cerebrum-capability", about = "Capability token management")]
@@ -603,7 +721,11 @@ impl Cli {
             }
             Commands::Verify { token, verifying_key } => {
                 let key_bytes = URL_SAFE_NO_PAD.decode(verifying_key)?;
-                let verifying_key = VerifyingKey::from_bytes(&key_bytes.try_into()?)?;
+                let key_array: [u8; 32] = key_bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| CapabilityError::KeyError("Invalid verifying key length".to_string()))?;
+                let verifying_key = VerifyingKey::from_bytes(&key_array)?;
                 let token = CapabilityToken::from_string(&token)?;
                 token.verify(&verifying_key)?;
                 println!("Token valid");

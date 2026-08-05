@@ -26,6 +26,10 @@ zip = "0.6"
 nifti = "0.5"
 dicom = "0.10"
 hex = { workspace = true }
+sha2 = { workspace = true }
+lz4_flex = { workspace = true }
+zstd = { workspace = true }
+flate2 = "1"
 tempfile = { workspace = true }
 
 [dev-dependencies]

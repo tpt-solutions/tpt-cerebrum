@@ -23,6 +23,7 @@ smallvec = { workspace = true }
 ahash = { workspace = true }
 indexmap = { workspace = true }
 bincode = { workspace = true }
+hex = { workspace = true }
 postcard = { workspace = true }
 zerocopy = { workspace = true }
 bytemuck = { workspace = true }

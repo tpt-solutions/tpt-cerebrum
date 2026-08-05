@@ -182,6 +182,11 @@ pub struct AuditLedger {
 }
 
 impl AuditLedger {
+    /// Construct a ledger from [`AuditConfig`]
+    pub async fn new(config: AuditConfig) -> Result<Self> {
+        Self::open(&config.storage_path)
+    }
+
     /// Open or create an audit ledger at the given path
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let db = sled::open(path)?;
@@ -398,6 +403,56 @@ impl AuditLedger {
         self.db.len()
     }
 
+    /// Append a pre-built audit event draft, finalizing its sequence number and chain hash.
+    /// This is the single choke-point write path used by the integration layer.
+    pub async fn append_event(&self, draft: &AuditEvent) -> Result<AuditEvent> {
+        let prev_hash = self.latest_hash.read().clone();
+        let sequence = {
+            let mut seq = self.latest_sequence.write();
+            *seq += 1;
+            *seq
+        };
+
+        let event = AuditEvent::new(
+            draft.actor.clone(),
+            draft.resource_class.clone(),
+            draft.action.clone(),
+            draft.subject_scope.clone(),
+            draft.cohort_scope.clone(),
+            draft.query_fingerprint.clone(),
+            draft.outcome.clone(),
+            prev_hash,
+            sequence,
+        );
+
+        let key = sequence.to_be_bytes();
+        let value = serde_json::to_vec(&event)?;
+        self.db.insert(key, value)?;
+        self.db.flush()?;
+
+        *self.latest_hash.write() = Some(event.row_hash.clone());
+        *self.latest_sequence.write() = sequence;
+
+        debug!("Appended audit event {} (seq={})", event.event_id, sequence);
+        Ok(event)
+    }
+
+    /// Verify the full hash chain. Returns `true` if integrity holds.
+    pub async fn verify_chain(&self) -> Result<bool> {
+        Ok(self.verify_integrity().is_ok())
+    }
+
+    /// Generate a compliance report for a subject/cohort within a date range.
+    pub async fn generate_compliance_report(
+        &self,
+        subject: Option<&str>,
+        cohort: Option<&str>,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<ComplianceReport> {
+        self.compliance_report(subject, cohort, start, end)
+    }
+
     /// Export events to JSONL for compliance reporting
     pub fn export_jsonl<P: AsRef<Path>>(&self, path: P) -> Result<usize> {
         use std::io::{BufWriter, Write};
@@ -475,6 +530,83 @@ pub struct ComplianceReport {
     pub events: Vec<AuditEvent>,
 }
 
+/// Outcome of an audited access
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuditOutcome {
+    Success,
+    Denied,
+    Failure,
+    Error,
+}
+
+impl AuditOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AuditOutcome::Success => "success",
+            AuditOutcome::Denied => "denied",
+            AuditOutcome::Failure => "failure",
+            AuditOutcome::Error => "error",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "success" => AuditOutcome::Success,
+            "denied" => AuditOutcome::Denied,
+            "failure" => AuditOutcome::Failure,
+            _ => AuditOutcome::Error,
+        }
+    }
+}
+
+/// Configuration for the audit ledger
+#[derive(Debug, Clone)]
+pub struct AuditConfig {
+    pub storage_path: std::path::PathBuf,
+}
+
+impl AuditConfig {
+    pub fn new(storage_path: impl Into<std::path::PathBuf>) -> Self {
+        Self { storage_path: storage_path.into() }
+    }
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self { storage_path: std::path::PathBuf::from("./audit.db") }
+    }
+}
+
+/// Compute a stable fingerprint (SHA-256 hex) of a query string for tamper-evident audit logs
+pub fn query_fingerprint(query: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(query.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Construct an audit event draft (the ledger assigns sequence number + chain hash on append)
+pub fn create_audit_event(
+    actor: String,
+    resource_class: String,
+    action: String,
+    cohort_scope: Option<String>,
+    subject_scope: Option<String>,
+    query_fingerprint: Option<String>,
+    outcome: AuditOutcome,
+) -> AuditEvent {
+    AuditEvent::new(
+        actor,
+        resource_class,
+        action,
+        subject_scope,
+        cohort_scope,
+        query_fingerprint,
+        outcome.as_str().to_string(),
+        None,
+        0,
+    )
+}
+
 /// Middleware for capability-verified audit logging
 pub struct AuditMiddleware {
     ledger: Arc<AuditLedger>,
@@ -503,7 +635,7 @@ impl AuditMiddleware {
         self.capability_service.verify_token(token)?;
 
         // Check scope
-        if !token.has_scope(resource_class, action, subject_scope, cohort_scope) {
+        if !token.has_scope(resource_class, action.clone(), subject_scope, cohort_scope) {
             // Log denied access
             self.ledger.append(
                 token.subject.clone(),

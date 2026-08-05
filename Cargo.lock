@@ -6315,6 +6315,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde-big-array"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11fc7cc2c76d73e0f27ee52abbd64eec84d46f370c88371120433196934e4b7f"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "serde_core"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7697,6 +7706,7 @@ dependencies = [
  "bincode",
  "bytemuck",
  "chrono",
+ "crc32fast",
  "embassy-sync",
  "embedded-hal",
  "heapless",
@@ -7707,6 +7717,7 @@ dependencies = [
  "proptest",
  "rustfft",
  "serde",
+ "serde-big-array",
  "serde_json",
  "thiserror 1.0.69",
  "uuid",
@@ -7750,6 +7761,7 @@ dependencies = [
  "criterion",
  "crossbeam",
  "dashmap",
+ "hex",
  "indexmap 1.9.3",
  "lz4_flex 0.10.0",
  "object_store",
@@ -7780,19 +7792,23 @@ dependencies = [
  "bytes",
  "chrono",
  "dicom",
+ "flate2",
  "hex",
+ "lz4_flex 0.10.0",
  "nifti",
  "object_store",
  "parking_lot 0.12.5",
  "proptest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
  "uuid",
  "zip",
+ "zstd 0.13.3",
 ]
 
 [[package]]
