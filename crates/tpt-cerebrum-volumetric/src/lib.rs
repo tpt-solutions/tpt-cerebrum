@@ -204,7 +204,7 @@ impl VolumetricStore {
         file_path: &Path,
     ) -> Result<VolumetricMetadata> {
         let object_id = Uuid::new_v4().to_string();
-        let key = format!("{}/{}/{}.{}", subject_id, session_id, object_id, format.extension());
+        let key = BucketLayout::raw_key(subject_id, session_id, &object_id, format);
 
         // Read file and compute checksum
         let mut file = File::open(file_path).await?;
@@ -254,7 +254,7 @@ impl VolumetricStore {
         let metadata = self.metadata_index.read().get(object_id).cloned()
             .ok_or_else(|| VolumetricError::NotFound(object_id.to_string()))?;
 
-        let key = format!("{}/{}/{}.{}", metadata.subject_id, metadata.session_id, object_id, metadata.format.extension());
+        let key = BucketLayout::raw_key(&metadata.subject_id, &metadata.session_id, object_id, metadata.format);
 
         let response = self.s3_client.get_object()
             .bucket(&self.config.bucket)
@@ -312,7 +312,7 @@ impl VolumetricStore {
 
         // Create Zarr array
         let zarr_id = Uuid::new_v4().to_string();
-        let zarr_key = format!("{}/{}/{}.zarr", metadata.subject_id, metadata.session_id, zarr_id);
+        let zarr_key = BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, &zarr_id);
 
         // Write Zarr metadata
         let zarr_meta = ZarrArrayMetadata {
@@ -329,7 +329,7 @@ impl VolumetricStore {
         let meta_json = serde_json::to_vec(&zarr_meta)?;
         self.s3_client.put_object()
             .bucket(&self.config.bucket)
-            .key(&format!("{}/.zarray", zarr_key))
+            .key(&BucketLayout::zarr_array_meta_key(&metadata.subject_id, &metadata.session_id, &zarr_id))
             .body(ByteStream::from(meta_json))
             .send()
             .await?;
@@ -367,7 +367,7 @@ impl VolumetricStore {
             return Err(VolumetricError::InvalidFormat("Object is not in Zarr format".to_string()).into());
         }
 
-        let zarr_key = format!("{}/{}/{}.zarr", metadata.subject_id, metadata.session_id, object_id);
+        let zarr_key = BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, object_id);
 
         // Calculate which chunks we need
         let chunk_size = self.config.zarr_chunk_size;
@@ -571,7 +571,7 @@ impl VolumetricStore {
 
     /// Persist metadata to storage
     async fn persist_metadata(&self, metadata: &VolumetricMetadata) -> Result<()> {
-        let key = format!("{}/{}/{}.meta.json", metadata.subject_id, metadata.session_id, metadata.object_id);
+        let key = BucketLayout::raw_meta_key(&metadata.subject_id, &metadata.session_id, &metadata.object_id);
         let json = serde_json::to_vec(metadata)?;
         self.s3_client.put_object()
             .bucket(&self.config.bucket)
@@ -580,6 +580,70 @@ impl VolumetricStore {
             .send()
             .await?;
         Ok(())
+    }
+}
+
+/// Documented MinIO/S3 bucket layout for volumetric blobs.
+///
+/// All object keys are `<subject>/<session>/<prefix>/...`:
+/// - raw:   `<subject>/<session>/raw/<object_id>.<ext>` — original NIfTI/DICOM/MINC
+/// - raw metadata sidecar: `<subject>/<session>/raw/<object_id>.meta.json`
+/// - zarr derivative root: `<subject>/<session>/zarr/<zarr_id>` (chunked array)
+/// - zarr array metadata: `<subject>/<session>/zarr/<zarr_id>/.zarray`
+/// - zarr metadata sidecar: `<subject>/<session>/zarr/<zarr_id>.meta.json`
+///
+/// Checksum-on-write is enforced: every stored blob's Blake3 is recorded in the
+/// sidecar and verified on download (`VolumetricStore::download`).
+pub struct BucketLayout;
+
+impl BucketLayout {
+    pub const RAW_PREFIX: &'static str = "raw";
+    pub const ZARR_PREFIX: &'static str = "zarr";
+    pub const META_SUFFIX: &'static str = ".meta.json";
+
+    pub fn raw_key(subject: &str, session: &str, object_id: &str, format: VolumetricFormat) -> String {
+        format!(
+            "{}/{}/{}/{}.{}",
+            subject,
+            session,
+            Self::RAW_PREFIX,
+            object_id,
+            format.extension()
+        )
+    }
+
+    pub fn raw_meta_key(subject: &str, session: &str, object_id: &str) -> String {
+        format!(
+            "{}/{}/{}/{}{}",
+            subject,
+            session,
+            Self::RAW_PREFIX,
+            object_id,
+            Self::META_SUFFIX
+        )
+    }
+
+    pub fn zarr_root(subject: &str, session: &str, zarr_id: &str) -> String {
+        format!("{}/{}/{}/{}", subject, session, Self::ZARR_PREFIX, zarr_id)
+    }
+
+    pub fn zarr_array_meta_key(subject: &str, session: &str, zarr_id: &str) -> String {
+        format!("{}/.zarray", Self::zarr_root(subject, session, zarr_id))
+    }
+
+    pub fn zarr_chunk_key(root: &str, cx: usize, cy: usize, cz: usize) -> String {
+        format!("{}/{}/{}/{}", root, cx, cy, cz)
+    }
+
+    pub fn zarr_meta_key(subject: &str, session: &str, zarr_id: &str) -> String {
+        format!(
+            "{}/{}/{}/{}{}",
+            subject,
+            session,
+            Self::ZARR_PREFIX,
+            zarr_id,
+            Self::META_SUFFIX
+        )
     }
 }
 
@@ -622,5 +686,30 @@ mod tests {
         assert_eq!(VolumetricFormat::NiftiGz.extension(), "nii.gz");
         assert_eq!(VolumetricFormat::Dicom.extension(), "dcm");
         assert_eq!(VolumetricFormat::Zarr.extension(), "zarr");
+    }
+
+    #[test]
+    fn test_bucket_layout_scheme() {
+        let raw = BucketLayout::raw_key("subj01", "ses1", "abc", VolumetricFormat::Nifti);
+        assert_eq!(raw, "subj01/ses1/raw/abc.nii");
+        assert_eq!(
+            BucketLayout::raw_meta_key("subj01", "ses1", "abc"),
+            "subj01/ses1/raw/abc.meta.json"
+        );
+
+        let zroot = BucketLayout::zarr_root("subj01", "ses1", "z1");
+        assert_eq!(zroot, "subj01/ses1/zarr/z1");
+        assert_eq!(
+            BucketLayout::zarr_array_meta_key("subj01", "ses1", "z1"),
+            "subj01/ses1/zarr/z1/.zarray"
+        );
+        assert_eq!(
+            BucketLayout::zarr_chunk_key(&zroot, 2, 3, 4),
+            "subj01/ses1/zarr/z1/2/3/4"
+        );
+        assert_eq!(
+            BucketLayout::zarr_meta_key("subj01", "ses1", "z1"),
+            "subj01/ses1/zarr/z1.meta.json"
+        );
     }
 }

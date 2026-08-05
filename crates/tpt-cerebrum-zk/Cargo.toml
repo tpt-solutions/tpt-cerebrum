@@ -31,3 +31,12 @@ ark-snark = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+
+[features]
+default = []
+# Optional verified-export code path. The standard query path never depends on
+# this; it is an opt-in, non-blocking Phase 1 export feature (see TODO.md Phase
+# 1 "ZK track: first real proof target ... integrated as an optional verified-export
+# code path"). Enabling it pulls in the Groth16 proving machinery at the export
+# boundary only.
+verified-export = []

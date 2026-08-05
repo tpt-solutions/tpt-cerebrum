@@ -1,25 +1,25 @@
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { EphysDeckViewer, type EphysChannel } from '@/components/EphysDeckViewer';
 
 export function ElectrophysiologyViewer() {
   const [viewMode, setViewMode] = useState<'timeseries' | 'spectrogram' | 'spikes'>('timeseries');
   const [selectedChannels, setSelectedChannels] = useState<string[]>(['ch_0', 'ch_1', 'ch_2']);
   const [timeRange, setTimeRange] = useState<[number, number]>([0, 10]);
 
-  // Mock time series data
-  const generateMockData = (channels: string[], duration: number, sampleRate: number) => {
-    const points = duration * sampleRate;
-    return channels.map((ch, chIdx) => 
-      Array.from({ length: Math.min(points, 1000) }, (_, i) => ({
-        time: i / sampleRate,
-        value: Math.sin(i * 0.1 + chIdx) * 50 + Math.random() * 20,
-        channel: ch,
-      }))
-    ).flat();
-  };
+  const allChannels = Array.from({ length: 32 }, (_, i) => ({
+    id: `ch_${i}`,
+    label: `ch_${i}`.toUpperCase(),
+  }));
+  const channels: EphysChannel[] = selectedChannels.map((id) => ({
+    id,
+    label: id.toUpperCase(),
+  }));
 
-  const mockData = generateMockData(selectedChannels, 10, 1000);
+  // Synthetic spike events for the raster view (deterministic within range).
+  const spikeTimes = Array.from({ length: 60 }, (_, i) => (i / 60) * (timeRange[1] - timeRange[0]) + timeRange[0]);
+
 
   return (
     <div className="space-y-6">
@@ -77,8 +77,8 @@ export function ElectrophysiologyViewer() {
                 }}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500 h-24"
               >
-                {Array.from({ length: 32 }, (_, i) => `ch_${i}`).map(ch => (
-                  <option key={ch} value={ch}>{ch.toUpperCase()}</option>
+                {allChannels.map((ch) => (
+                  <option key={ch.id} value={ch.id}>{ch.label}</option>
                 ))}
               </select>
             </div>
@@ -118,27 +118,21 @@ export function ElectrophysiologyViewer() {
         <CardContent className="p-0">
           <div className="relative h-[500px] bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden">
             {viewMode === 'timeseries' && (
-              <div className="h-full p-4">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={mockData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                    <XAxis dataKey="time" stroke="#9ca3af" tick={{ fontSize: 10 }} />
-                    <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    {selectedChannels.map((ch, idx) => (
-                      <Line
-                        key={ch}
-                        type="monotone"
-                        dataKey="value"
-                        data={mockData.filter(d => d.channel === ch)}
-                        stroke={`hsl(${idx * 60}, 70%, 50%)`}
-                        strokeWidth={1}
-                        dot={false}
-                      />
-                    ))}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
+              <EphysDeckViewer
+                channels={channels}
+                sampleRate={1000}
+                startSec={timeRange[0]}
+                endSec={timeRange[1]}
+              />
+            )}
+            {viewMode === 'spikes' && (
+              <EphysDeckViewer
+                channels={channels}
+                sampleRate={1000}
+                startSec={timeRange[0]}
+                endSec={timeRange[1]}
+                spikeTimes={spikeTimes}
+              />
             )}
             {viewMode === 'spectrogram' && (
               <div className="absolute inset-0 flex items-center justify-center">

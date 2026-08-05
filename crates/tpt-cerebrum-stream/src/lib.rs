@@ -407,11 +407,16 @@ pub mod spike_sorting {
 
     impl ThresholdDetector {
         pub fn new(threshold: f32, refractory_period_ms: f32, sample_rate: f32) -> Self {
+            let refractory_period_samples =
+                (refractory_period_ms * sample_rate / 1000.0) as usize;
             Self {
                 threshold,
-                refractory_period_samples: (refractory_period_ms * sample_rate / 1000.0) as usize,
+                refractory_period_samples,
+                // Start "past" the refractory window so the very first
+                // supra-threshold sample is eligible to fire (refractoriness only
+                // blocks samples that follow an already-detected spike).
                 last_spike_sample: 0,
-                samples_since_spike: 0,
+                samples_since_spike: refractory_period_samples,
             }
         }
 
@@ -646,7 +651,31 @@ pub mod wire_protocol {
         Status = 0x03,
         Control = 0x04,
         Ack = 0x05,
+        /// Buffered multi-sample chunk (the bulk transfer path)
+        Chunk = 0x06,
+        /// Buffered spike-event batch
+        SpikeBatch = 0x07,
         Error = 0xFF,
+    }
+
+    impl MessageType {
+        /// Decode a wire byte into a `MessageType`.
+        ///
+        /// Returns `None` for unknown discriminants rather than silently
+        /// coercing, so a corrupted frame cannot be mistaken for a valid one.
+        pub fn from_u8(raw: u8) -> Option<Self> {
+            match raw {
+                0x01 => Some(MessageType::Data),
+                0x02 => Some(MessageType::Config),
+                0x03 => Some(MessageType::Status),
+                0x04 => Some(MessageType::Control),
+                0x05 => Some(MessageType::Ack),
+                0x06 => Some(MessageType::Chunk),
+                0x07 => Some(MessageType::SpikeBatch),
+                0xFF => Some(MessageType::Error),
+                _ => None,
+            }
+        }
     }
 
     /// Wire frame header
@@ -683,8 +712,12 @@ pub mod wire_protocol {
         }
 
         pub fn compute_checksum(&self, payload: &[u8]) -> u32 {
+            let bytes = self.as_bytes();
+            // Exclude the trailing checksum field from the hashed bytes: it is
+            // zero when the digest is computed at sign time but holds the real
+            // value when `verify` recomputes it, so including it would never match.
             let mut crc = crc32fast::Hasher::new();
-            crc.update(self.as_bytes());
+            crc.update(&bytes[..bytes.len() - core::mem::size_of::<u32>()]);
             crc.update(payload);
             crc.finalize()
         }
@@ -806,7 +839,10 @@ pub mod wire_protocol {
         let payload = from_bytes(&data[FrameHeader::SIZE..FrameHeader::SIZE + header.payload_length as usize])
             .map_err(|_| StreamError::InvalidPacket)?;
 
-        Ok((MessageType::from(header.message_type), payload, header.sequence))
+        let message_type =
+            MessageType::from_u8(header.message_type).ok_or(StreamError::InvalidPacket)?;
+
+        Ok((message_type, payload, header.sequence))
     }
 }
 
@@ -978,6 +1014,184 @@ pub mod neuropixels {
     }
 }
 
+/// Buffered bulk-transfer framing for host↔device chunk/spike batches.
+///
+/// The single-sample [`wire_protocol::MessageType::Data`] path is correct but
+/// wasteful for high-channel-count hardware: a 384-channel Neuropixels probe at
+/// 30 kS/s produces ~11.5 M packets/sec. [`SampleChunk`] packs a rectangular
+/// block of samples (row-major: `[channel][sample]`) into one framed message,
+/// and [`SpikeBatch`] batches detected spikes. A [`StreamParser`] reassembles
+/// these frames from an arbitrary byte stream (e.g. a UART/USB read loop) with
+/// no heap allocation, so it runs unchanged on the `no_std` edge target.
+pub mod buffered_transfer {
+    use super::*;
+
+    /// Maximum on-wire frame payload (bytes), matching `encode_frame`'s buffer.
+    pub const MAX_FRAME_PAYLOAD: usize = 4096 - wire_protocol::FrameHeader::SIZE;
+
+    /// A rectangular block of multi-channel samples for bulk transfer.
+    ///
+    /// Samples are row-major: `samples[c * samples_per_channel + s]` is the
+    /// `s`-th sample of channel `channels[c]`. Channel timestamps are implicit
+    /// and arithmetic: `t(c, s) = start_timestamp_ns + s * sample_interval_ns`.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct SampleChunk {
+        pub stream_id: u16,
+        pub start_timestamp_ns: u64,
+        pub sample_interval_ns: u64,
+        pub channels: heapless::Vec<u16, 256>,
+        pub samples: heapless::Vec<i32, 4096>,
+    }
+
+    impl SampleChunk {
+        /// Number of samples per channel (derived from buffer dimensions).
+        pub fn samples_per_channel(&self) -> usize {
+            if self.channels.is_empty() {
+                0
+            } else {
+                self.samples.len() / self.channels.len()
+            }
+        }
+
+        /// Total sample count (`channels * samples_per_channel`).
+        pub fn len(&self) -> usize {
+            self.samples.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.samples.is_empty()
+        }
+    }
+
+    /// A batch of detected spike events for bulk transfer.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct SpikeBatch {
+        pub stream_id: u16,
+        pub spikes: heapless::Vec<SpikeEvent, 256>,
+    }
+
+    impl SpikeBatch {
+        pub fn len(&self) -> usize {
+            self.spikes.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.spikes.is_empty()
+        }
+    }
+
+    /// Encode a sample chunk frame (uses CRC32-verified [`wire_protocol`]).
+    pub fn encode_chunk(chunk: &SampleChunk, sequence: u32) -> Result<heapless::Vec<u8, 4096>, StreamError> {
+        wire_protocol::encode_frame(wire_protocol::MessageType::Chunk, chunk, sequence)
+    }
+
+    /// Decode a sample chunk frame.
+    pub fn decode_chunk(data: &[u8]) -> Result<(SampleChunk, u32), StreamError> {
+        let (mt, chunk, seq) = wire_protocol::decode_frame::<SampleChunk>(data)?;
+        if mt != wire_protocol::MessageType::Chunk {
+            return Err(StreamError::InvalidPacket);
+        }
+        Ok((chunk, seq))
+    }
+
+    /// Encode a spike-batch frame.
+    pub fn encode_spike_batch(batch: &SpikeBatch, sequence: u32) -> Result<heapless::Vec<u8, 4096>, StreamError> {
+        wire_protocol::encode_frame(wire_protocol::MessageType::SpikeBatch, batch, sequence)
+    }
+
+    /// Decode a spike-batch frame.
+    pub fn decode_spike_batch(data: &[u8]) -> Result<(SpikeBatch, u32), StreamError> {
+        let (mt, batch, seq) = wire_protocol::decode_frame::<SpikeBatch>(data)?;
+        if mt != wire_protocol::MessageType::SpikeBatch {
+            return Err(StreamError::InvalidPacket);
+        }
+        Ok((batch, seq))
+    }
+
+    /// Incremental, allocation-free reassembly of framed messages from a byte
+    /// stream. Feed raw bytes (e.g. from a transport read) with [`feed`], then
+    /// drain complete frames with [`try_next`] until it returns `Ok(None)`.
+    ///
+    /// Frames larger than [`MAX_FRAME_PAYLOAD`] are rejected so a single
+    /// corrupted length byte cannot stall the parser indefinitely.
+    ///
+    /// [`feed`]: StreamParser::feed
+    /// [`try_next`]: StreamParser::try_next
+    pub struct StreamParser<const CAP: usize> {
+        buf: heapless::Vec<u8, CAP>,
+    }
+
+    impl<const CAP: usize> Default for StreamParser<CAP> {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl<const CAP: usize> StreamParser<CAP> {
+        pub fn new() -> Self {
+            Self { buf: heapless::Vec::new() }
+        }
+
+        /// Append raw bytes from the transport. Errors on overflow.
+        pub fn feed(&mut self, data: &[u8]) -> Result<(), StreamError> {
+            self.buf.extend_from_slice(data).map_err(|_| StreamError::BufferOverflow)
+        }
+
+        /// Bytes currently buffered awaiting reassembly.
+        pub fn buffered(&self) -> usize {
+            self.buf.len()
+        }
+
+        /// Drop all buffered bytes (call after an unrecoverable parse error).
+        pub fn reset(&mut self) {
+            self.buf.clear();
+        }
+
+        /// Attempt to decode one complete frame. Returns `Ok(None)` when more
+        /// bytes are needed. The decoded payload type `P` is chosen by the
+        /// caller (e.g. [`SampleChunk`] or [`SpikeBatch`]).
+        pub fn try_next<P: for<'de> Deserialize<'de>>(
+            &mut self,
+        ) -> Result<Option<(wire_protocol::MessageType, P, u32)>, StreamError> {
+            if self.buf.len() < wire_protocol::FrameHeader::SIZE {
+                return Ok(None);
+            }
+
+            let header = wire_protocol::FrameHeader::read_from(&self.buf[..wire_protocol::FrameHeader::SIZE])
+                .ok_or(StreamError::InvalidPacket)?;
+
+            if header.magic != wire_protocol::FrameHeader::MAGIC {
+                return Err(StreamError::InvalidPacket);
+            }
+            if header.payload_length as usize > MAX_FRAME_PAYLOAD {
+                return Err(StreamError::InvalidPacket);
+            }
+
+            let total = wire_protocol::FrameHeader::SIZE + header.payload_length as usize;
+            if self.buf.len() < total {
+                return Ok(None);
+            }
+
+            let frame = self.buf[..total].to_vec();
+            let result = wire_protocol::decode_frame::<P>(&frame)?;
+            self.consume(total);
+            Ok(Some(result))
+        }
+
+        fn consume(&mut self, n: usize) {
+            let len = self.buf.len();
+            if n >= len {
+                self.buf.clear();
+                return;
+            }
+            for i in 0..(len - n) {
+                self.buf[i] = self.buf[i + n];
+            }
+            self.buf.truncate(len - n);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,11 +1274,16 @@ mod tests {
         let frame = wire_protocol::encode_frame(wire_protocol::MessageType::Data, &packet, 1).unwrap();
         
         let (msg_type, decoded_packet, seq) = wire_protocol::decode_frame::<SamplePacket>(&frame).unwrap();
-        
+
+        // Copy packed fields out before asserting: references to fields of a
+        // `#[repr(C, packed)]` struct are unaligned (E0793).
+        let ts = decoded_packet.timestamp_ns;
+        let ch = decoded_packet.channel_id;
+        let sample = decoded_packet.sample;
         assert_eq!(msg_type, wire_protocol::MessageType::Data);
-        assert_eq!(decoded_packet.timestamp_ns, 1000);
-        assert_eq!(decoded_packet.channel_id, 1);
-        assert_eq!(decoded_packet.sample, 500);
+        assert_eq!(ts, 1000);
+        assert_eq!(ch, 1);
+        assert_eq!(sample, 500);
         assert_eq!(seq, 1);
     }
 
@@ -1121,7 +1340,7 @@ mod tests {
     fn test_butterworth_bandpass_passes_center_rejects_outsides() {
         let fs = 1000.0;
         let mut coeffs = filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2);
-        let mut filt = IirFilter::<8>::new(coeffs);
+        let mut filt = IirFilter::<8>::new(coeffs.clone());
         let center = steady_peak(&mut filt, 30.0, fs, 4000);
 
         let mut low_filt = IirFilter::<8>::new(filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2));
@@ -1133,7 +1352,7 @@ mod tests {
         assert!(center > 0.5, "center gain too low: {center}");
         assert!(low < 0.1 * center.max(1e-3), "low freq not attenuated: {low} vs {center}");
         assert!(high < 0.1 * center.max(1e-3), "high freq not attenuated: {high} vs {center}");
-        let _ = &mut coeffs;
+        let _ = coeffs;
     }
 
     #[test]
@@ -1161,5 +1380,120 @@ mod tests {
         assert_eq!(c2.b[3], c1.b[0]);
         assert_eq!(c2.b[4], c1.b[1]);
         assert_eq!(c2.a[3], c1.a[1]);
+    }
+
+    #[test]
+    fn test_sample_chunk_roundtrip() {
+        let mut chunk = buffered_transfer::SampleChunk {
+            stream_id: 7,
+            start_timestamp_ns: 1_000_000,
+            sample_interval_ns: 33_333,
+            channels: heapless::Vec::new(),
+            samples: heapless::Vec::new(),
+        };
+        for c in 0..3u16 {
+            chunk.channels.push(c).unwrap();
+        }
+        // 3 channels x 4 samples
+        for s in 0..(3 * 4) {
+            chunk.samples.push((s as i32) * 10).unwrap();
+        }
+        assert_eq!(chunk.samples_per_channel(), 4);
+
+        let frame = buffered_transfer::encode_chunk(&chunk, 3).unwrap();
+        let (decoded, seq) = buffered_transfer::decode_chunk(&frame).unwrap();
+        assert_eq!(seq, 3);
+        assert_eq!(decoded.stream_id, 7);
+        assert_eq!(decoded.samples_per_channel(), 4);
+        assert_eq!(decoded.samples, chunk.samples);
+    }
+
+    #[test]
+    fn test_stream_parser_reassembles_from_fragmented_feed() {
+        // Build two sample-chunk frames back to back.
+        let make = |stream_id: u16, seq: u32| -> heapless::Vec<u8, 4096> {
+            let mut chunk = buffered_transfer::SampleChunk {
+                stream_id,
+                start_timestamp_ns: 0,
+                sample_interval_ns: 1000,
+                channels: heapless::Vec::new(),
+                samples: heapless::Vec::new(),
+            };
+            chunk.channels.push(0).unwrap();
+            chunk.channels.push(1).unwrap();
+            chunk.samples.push(1).unwrap();
+            chunk.samples.push(2).unwrap();
+            chunk.samples.push(3).unwrap();
+            chunk.samples.push(4).unwrap();
+            buffered_transfer::encode_chunk(&chunk, seq).unwrap()
+        };
+
+        let f0 = make(1, 0);
+        let f1 = make(2, 1);
+        let mut combined = heapless::Vec::<u8, 4096>::new();
+        combined.extend_from_slice(&f0).unwrap();
+        combined.extend_from_slice(&f1).unwrap();
+
+        let mut parser: buffered_transfer::StreamParser<2048> = buffered_transfer::StreamParser::new();
+
+        // Feed one byte at a time (worst-case fragmentation).
+        let mut decoded = 0usize;
+        for i in 0..combined.len() {
+            parser.feed(&combined[i..i + 1]).unwrap();
+            while let Some((_, chunk, _)) =
+                parser.try_next::<buffered_transfer::SampleChunk>().unwrap()
+            {
+                assert_eq!(chunk.samples.len(), 4);
+                decoded += 1;
+            }
+        }
+        assert_eq!(decoded, 2);
+    }
+
+    #[test]
+    fn test_stream_parser_rejects_oversized_payload() {
+        // Header claims a payload larger than MAX_FRAME_PAYLOAD.
+        let mut header = wire_protocol::FrameHeader::new(
+            wire_protocol::MessageType::Chunk,
+            (buffered_transfer::MAX_FRAME_PAYLOAD + 1) as u32,
+            0,
+        );
+        header.checksum = header.compute_checksum(&[]);
+        let mut corrupt = heapless::Vec::<u8, 4096>::new();
+        corrupt.extend_from_slice(header.as_bytes()).unwrap();
+        let mut parser: buffered_transfer::StreamParser<2048> = buffered_transfer::StreamParser::new();
+        parser.feed(&corrupt).unwrap();
+        let res = parser.try_next::<buffered_transfer::SampleChunk>();
+        assert!(matches!(res, Err(StreamError::InvalidPacket)));
+    }
+
+    #[test]
+    fn test_spike_batch_roundtrip() {
+        let mut batch = buffered_transfer::SpikeBatch {
+            stream_id: 2,
+            spikes: heapless::Vec::new(),
+        };
+        let mut ev = SpikeEvent {
+            timestamp_ns: 42,
+            channel_id: 3,
+            unit_id: 1,
+            amplitude: 120.0,
+            width_ms: 1.2,
+            snr: 5.0,
+            waveform: [0; 64],
+        };
+        // A simple triangular waveform so the round-trip is meaningful.
+        for (i, w) in ev.waveform.iter_mut().enumerate() {
+            *w = ((32i16).saturating_sub(i as i16).unsigned_abs() as i16) * 4 - 64;
+        }
+        batch.spikes.push(ev).unwrap();
+
+        let frame = buffered_transfer::encode_spike_batch(&batch, 9).unwrap();
+        let (decoded, seq) = buffered_transfer::decode_spike_batch(&frame).unwrap();
+        assert_eq!(seq, 9);
+        assert_eq!(decoded.stream_id, 2);
+        assert_eq!(decoded.spikes.len(), 1);
+        assert_eq!(decoded.spikes[0].unit_id, 1);
+        assert_eq!(decoded.spikes[0].amplitude, 120.0);
     }
 }

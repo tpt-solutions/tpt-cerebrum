@@ -22,11 +22,19 @@ use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome, create_audit_event, query_fingerprint};
-use tpt_cerebrum_capability::{CapabilityToken, CapabilityVerifier, ResourceClass, Action, Scope};
 use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, GraphMetrics, Subgraph};
 use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, QueryResult, TsdbConfig, CompressionType};
 use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricMetadata, VolumetricFormat, VolumetricConfig};
+
+// Re-exported façade: every domain crate (`nexus`, `chronos`, `cytos`, ...)
+// depends on `tpt-cerebrum-core` for the security primitives rather than
+// pinning `capability`/`audit` independently, so the choke-point stays single.
+pub use tpt_cerebrum_audit::{
+    create_audit_event, query_fingerprint, AuditEvent, AuditLedger, AuditOutcome,
+};
+pub use tpt_cerebrum_capability::{
+    Action, CapabilityToken, CapabilityVerifier, ResourceClass, Scope,
+};
 
 /// Errors for core data access operations
 #[derive(Error, Debug)]
@@ -216,8 +224,13 @@ impl CerebrumCore {
         &self.config.capability_verifier
     }
 
-    /// Verify capability and audit the access
-    async fn verify_and_audit(
+    /// Verify a capability token and write the corresponding audit record.
+    ///
+    /// This is the single choke point for access control: every domain crate
+    /// (`nexus`, `chronos`, `cytos`, ...) routes its query entry points
+    /// through here so that capability verification and audit logging can
+    /// never drift apart per-endpoint.
+    pub async fn verify_and_audit(
         &self,
         token: &CapabilityToken,
         resource_class: &str,

@@ -1093,6 +1093,19 @@ impl ConnectomeBuilder {
         Ok(self)
     }
 
+    /// List the region node ids currently held by the builder's store.
+    ///
+    /// Callers use this to obtain the ordered `node_ids` expected by
+    /// `add_structural_connectivity` / `add_functional_connectivity` after
+    /// populating atlas regions.
+    pub fn region_node_ids(&self) -> Vec<String> {
+        self.store
+            .get_nodes_by_type(NodeType::Region)
+            .iter()
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
     pub fn build(self) -> ConnectomeStore {
         self.store
     }
@@ -1367,5 +1380,57 @@ mod tests {
         let store = build_store_with_edges(&edges);
         let metrics = store.compute_metrics().unwrap();
         assert_eq!(metrics.small_worldness, 0.0);
+    }
+
+    /// Macro-scale correctness/performance checkpoint (TODO.md Phase 1 load/correctness
+    /// test): a Schaefer-200 connectome (200 nodes) with a deterministic ring-lattice
+    /// structural connectivity (degree-4). Validates node/edge counts, metrics
+    /// stability, and serialization round-trip at a realistic atlas scale.
+    #[test]
+    fn test_macro_scale_schaefer200() {
+        const N: usize = 200;
+        const K: usize = 4; // degree (nearest K neighbors, undirected)
+
+        let mut builder = ConnectomeBuilder::new();
+        builder.add_schaefer_regions(N).unwrap();
+        let node_ids: Vec<String> = builder.store.get_nodes_by_type(NodeType::Region)
+            .iter().map(|n| n.id.clone()).collect();
+        assert_eq!(node_ids.len(), N);
+
+        // Deterministic ring-lattice adjacency: connect node i to its K nearest
+        // neighbors (±K/2) on the ring. Symmetric => K*N directed edges.
+        let mut matrix = DMatrix::zeros(N, N);
+        for i in 0..N {
+            for d in 1..=(K / 2) {
+                let j = (i + d) % N;
+                let l = (i + N - d) % N;
+                matrix[(i, j)] = 1.0;
+                matrix[(j, i)] = 1.0;
+                matrix[(i, l)] = 1.0;
+                matrix[(l, i)] = 1.0;
+            }
+        }
+        builder.add_structural_connectivity(&matrix, &node_ids).unwrap();
+        let store = builder.build();
+
+        assert_eq!(store.node_count(), N);
+        assert_eq!(store.edge_count(), N * K, "ring lattice degree-{} => {} edges", K, N * K);
+
+        let metrics = store.compute_metrics().unwrap();
+        assert_eq!(metrics.node_count, N);
+        assert_eq!(metrics.edge_count, N * K);
+        assert!(metrics.small_worldness.is_finite());
+        assert!(metrics.modularity.is_finite() && metrics.modularity < 1.0);
+        assert!(metrics.rich_club_coefficient.is_finite());
+
+        // 1-hop neighborhood of a node is exactly its K neighbors.
+        let nb = store.k_hop_neighborhood(&node_ids[0], 1, Some(EdgeType::StructuralTract)).unwrap();
+        assert_eq!(nb.len(), K + 1, "node + its K neighbors");
+
+        // Serialization round-trip preserves the macro-scale graph.
+        let bytes = store.to_bytes().unwrap();
+        let restored = ConnectomeStore::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.node_count(), N);
+        assert_eq!(restored.edge_count(), N * K);
     }
 }

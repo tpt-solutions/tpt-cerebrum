@@ -33,3 +33,4 @@ tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 [dev-dependencies]
 proptest = { workspace = true }
 criterion = { workspace = true }
+tempfile = { workspace = true }

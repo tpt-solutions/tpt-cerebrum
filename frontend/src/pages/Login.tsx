@@ -4,14 +4,26 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import { api, setStoredToken } from '@/lib/api';
 
 const loginSchema = z.object({
   email: z.string().email('Invalid email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
+  dataClass: z.string().min(1),
+  action: z.string().min(1),
   remember: z.boolean().optional(),
 });
 
 type LoginForm = z.infer<typeof loginSchema>;
+
+const DATA_CLASSES = [
+  'eeg_raw',
+  'ecog_raw',
+  'neuropixels_raw',
+  'dti_tractography',
+  'functional_mri',
+  'structural_mri',
+];
 
 export function Login() {
   const navigate = useNavigate();
@@ -27,20 +39,41 @@ export function Login() {
     defaultValues: {
       email: 'researcher@lab.edu',
       password: 'password123',
+      dataClass: 'eeg_raw',
+      action: 'read',
       remember: true,
     },
   });
 
-  const onSubmit = async () => {
+  const onSubmit = async (values: LoginForm) => {
     setLoading(true);
     setError(null);
+    try {
+      // Admin-issued capability token flow: the platform mints a short-lived
+      // Ed25519-signed capability token scoped to the researcher (subject) and
+      // the data class/action they requested. SSO/OAuth is deferred per spec.
+      const issued = await api.issueToken({
+        subject: values.email,
+        resource_class: values.dataClass,
+        action: values.action,
+        cohort: null,
+        subject_id: null,
+        expiry_hours: 8,
+      });
 
-    // Mock authentication
-    await new Promise(resolve => setTimeout(resolve, 1000));
+      // Confirm the token is verifiable before trusting it client-side.
+      const verified = await api.verifyToken(issued.token);
+      if (!verified.valid) {
+        throw new Error('Issued token failed verification');
+      }
 
-    // In real app, would call auth API
-    localStorage.setItem('auth_token', 'mock-jwt-token-' + Date.now());
-    navigate('/');
+      setStoredToken(issued.token);
+      navigate('/');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Authentication failed');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -103,6 +136,68 @@ export function Login() {
                 )}
               </div>
 
+              <div>
+                <label htmlFor="dataClass" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Data Class
+                </label>
+                <select
+                  id="dataClass"
+                  {...register('dataClass')}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500"
+                >
+                  {DATA_CLASSES.map((dc) => (
+                    <option key={dc} value={dc}>{dc}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="action" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Action
+                </label>
+                <select
+                  id="action"
+                  {...register('action')}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500"
+                >
+                  <option value="read">read</option>
+                  <option value="query">query</option>
+                  <option value="write">write</option>
+                  <option value="export">export</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="dataClass" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Data Class
+                </label>
+                <select
+                  id="dataClass"
+                  {...register('dataClass')}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500"
+                >
+                  {DATA_CLASSES.map((dc) => (
+                    <option key={dc} value={dc}>{dc}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="action" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Action
+                </label>
+                <select
+                  id="action"
+                  {...register('action')}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500"
+                >
+                  <option value="read">read</option>
+                  <option value="query">query</option>
+                  <option value="write">write</option>
+                  <option value="export">export</option>
+                </select>
+              </div>
+
               <div className="flex items-center justify-between">
                 <label className="flex items-center">
                   <input
@@ -127,10 +222,11 @@ export function Login() {
             </form>
 
             <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
-              <p className="text-sm text-gray-500 dark:text-gray-400 text-center mb-4">Demo Credentials</p>
+              <p className="text-sm text-gray-500 dark:text-gray-400 text-center mb-4">Capability Token Flow</p>
               <div className="space-y-2 text-sm bg-gray-50 dark:bg-gray-800 p-3 rounded-lg font-mono">
-                <p>Email: researcher@lab.edu</p>
-                <p>Password: password123</p>
+                <p>Subject: researcher@lab.edu</p>
+                <p>Grant: read on selected data class</p>
+                <p className="text-gray-500">Mints an Ed25519 capability token (bearer)</p>
               </div>
             </div>
           </CardContent>

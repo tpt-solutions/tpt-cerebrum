@@ -948,4 +948,33 @@ mod tests {
         assert!(content.contains("researcher_1"));
         assert!(content.contains("eeg_raw"));
     }
+
+    /// Security test (TODO.md Phase 1): an *unauthorized* query attempt must be
+    /// recorded in the audit ledger (the single choke-point write path) with a
+    /// `denied` outcome, and the chain must remain verifiable.
+    #[test]
+    fn test_unauthorized_access_is_logged() {
+        let dir = tempdir().unwrap();
+        let ledger = AuditLedger::open(dir.path()).unwrap();
+
+        // A denied authentication/authorization attempt at the API boundary.
+        let denied = ledger.append(
+            "unknown".to_string(),
+            "authentication".to_string(),
+            "authenticate/invalid_token".to_string(),
+            None,
+            None,
+            Some(query_fingerprint("GET /connectome/metrics/subj-1")),
+            "denied".to_string(),
+        ).unwrap();
+
+        assert_eq!(denied.outcome, "denied");
+        assert!(denied.event_id.len() > 0);
+
+        // The denied event is retrievable and chain integrity holds.
+        let retrieved = ledger.get(1).unwrap().unwrap();
+        assert_eq!(retrieved.outcome, "denied");
+        assert!(retrieved.verify_hash());
+        assert!(ledger.verify_integrity().is_ok());
+    }
 }

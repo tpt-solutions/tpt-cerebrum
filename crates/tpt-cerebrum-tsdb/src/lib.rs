@@ -1191,12 +1191,102 @@ mod tests {
 
     #[test]
     fn test_zigzag_encoding() {
-        let values = vec![0, -1, 1, -2, 2, -100, 100];
+        // Zigzag is defined over i64 (shift by 63), so the literals must be i64.
+        let values: Vec<i64> = vec![0, -1, 1, -2, 2, -100, 100];
 
         for v in values {
             let encoded = (v << 1) ^ (v >> 63);
             let decoded = (encoded >> 1) ^ (-(encoded & 1));
             assert_eq!(decoded, v);
         }
+    }
+
+    /// Phase 1 load test: sustain a realistic multi-channel electrophysiology
+    /// ingest rate and verify the round-trip. Target design constraint (Phase 0
+    /// ADR): millions of samples/sec across many channels. This test ingests
+    /// `CHANNELS x SAMPLE_RATE x SECONDS` samples, reports achieved throughput,
+    /// and asserts a conservative floor so it acts as a CI regression gate while
+    /// still recording the real number. Correctness is verified by querying the
+    /// full range back and comparing a checksum of the values.
+    #[tokio::test]
+    async fn test_ingest_throughput_macro_scale() {
+        const CHANNELS: usize = 32;
+        const SAMPLE_RATE: i64 = 30_000; // 30 kS/s per channel
+        const SECONDS: i64 = 1;
+        const TOTAL_SAMPLES: usize = (CHANNELS as i64 * SAMPLE_RATE * SECONDS) as usize;
+        // Conservative CI floor: the engine must at least keep up with a small
+        // fraction of the design target; the actual achieved rate is printed.
+        const THROUGHPUT_FLOOR: f64 = 50_000.0;
+
+        let dir = tempdir().unwrap();
+        let config = TsdbConfig {
+            data_dir: dir.path().to_path_buf(),
+            chunk_duration_ms: 100,
+            ..Default::default()
+        };
+        let db = TimeSeriesDb::new(config).await.unwrap();
+
+        for c in 0..CHANNELS {
+            db.register_channel(ChannelMetadata {
+                id: format!("ch{c}"),
+                name: format!("Channel {c}"),
+                unit: "uV".to_string(),
+                sample_rate: SAMPLE_RATE as f64,
+                channel_type: ChannelType::Eeg,
+                ..Default::default()
+            }).unwrap();
+        }
+
+        let session = db.start_write("subject_load".to_string(), "session_load".to_string()).unwrap();
+
+        // Anchor timestamps to the present so the query window (now ± 10s) overlaps
+        // the data. Using epoch-relative ns (as the older tests did) puts the data
+        // in 1970 and returns zero rows.
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+
+        let start = std::time::Instant::now();
+        let mut expected_sum: f64 = 0.0;
+        for c in 0..CHANNELS {
+            let mut timestamps = Vec::with_capacity(SAMPLE_RATE as usize);
+            let mut values = Vec::with_capacity(SAMPLE_RATE as usize);
+            for s in 0..SAMPLE_RATE {
+                let t = base_ns + s * 1_000_000_000 / SAMPLE_RATE; // ns, even spacing
+                let v = ((s as f32) * 0.01 + c as f32).sin() * 50.0;
+                expected_sum += v as f64;
+                timestamps.push(t);
+                values.push(v);
+            }
+            session.write(&format!("ch{c}"), &timestamps, &values).unwrap();
+        }
+        session.commit().unwrap();
+        let elapsed = start.elapsed();
+
+        let samples_per_sec = TOTAL_SAMPLES as f64 / elapsed.as_secs_f64();
+        println!(
+            "TSDB ingest: {} samples ({} ch x {} S/s x {} s) in {:?} => {:.0} samples/sec",
+            TOTAL_SAMPLES, CHANNELS, SAMPLE_RATE, SECONDS, elapsed, samples_per_sec
+        );
+        assert!(
+            samples_per_sec >= THROUGHPUT_FLOOR,
+            "ingest throughput {:.0} samples/sec below floor {:.0}",
+            samples_per_sec,
+            THROUGHPUT_FLOOR
+        );
+
+        // Round-trip correctness: query the full range and recompute the value sum.
+        let q_start = Utc::now() - chrono::Duration::seconds(10);
+        let q_end = Utc::now() + chrono::Duration::seconds(10);
+        let result = db.query("subject_load", "session_load", &[], q_start, q_end, false).await.unwrap();
+
+        assert_eq!(result.channel_count(), CHANNELS);
+        assert_eq!(result.total_samples(), TOTAL_SAMPLES, "all samples must be queryable");
+
+        let mut actual_sum: f64 = 0.0;
+        for c in 0..CHANNELS {
+            let (ts, vals) = result.get_channel(&format!("ch{c}")).unwrap();
+            assert_eq!(ts.len(), SAMPLE_RATE as usize);
+            actual_sum += vals.iter().map(|v| *v as f64).sum::<f64>();
+        }
+        assert!((actual_sum - expected_sum).abs() < 1.0, "round-trip value mismatch");
     }
 }

@@ -18,6 +18,8 @@ members = [
     "crates/tpt-cerebrum-praxis",
     "crates/tpt-cerebrum-pathos",
     "crates/tpt-cerebrum-symbiosis",
+    "crates/tpt-cerebrum-e2e",
+    "crates/tpt-cerebrum-harmonize",
 ]
 
 [workspace.package]

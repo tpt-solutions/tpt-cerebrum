@@ -164,6 +164,16 @@ async fn auth_middleware(
     mut request: axum::http::Request<axum::body::Body>,
     next: axum::middleware::Next,
 ) -> Result<axum::response::Response, StatusCode> {
+    // Internal monitoring/health endpoints are reachable without a capability
+    // token so the scheduled audit-integrity job and Prometheus scraper can poll
+    // them. All data-plane routes still require a valid token.
+    match request.uri().path() {
+        "/health" | "/metrics" | "/audit/integrity" => {
+            return Ok(next.run(request).await);
+        }
+        _ => {}
+    }
+
     // Extract capability token from Authorization header
     let auth_header = headers
         .get("authorization")
@@ -175,14 +185,21 @@ async fn auth_middleware(
             // Parse token (in practice, would deserialize from base64/JSON)
             match CapabilityToken::from_base64(token_str) {
                 Ok(t) => t,
-                Err(_) => return Err(StatusCode::UNAUTHORIZED),
+                Err(_) => {
+                    log_denied(&state, "parse_error");
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
             }
         }
-        None => return Err(StatusCode::UNAUTHORIZED),
+        None => {
+            log_denied(&state, "missing_token");
+            return Err(StatusCode::UNAUTHORIZED);
+        }
     };
 
     // Verify token
     if let Err(_) = state.capability_verifier.verify(&token) {
+        log_denied(&state, "invalid_token");
         return Err(StatusCode::UNAUTHORIZED);
     }
 
@@ -195,6 +212,22 @@ async fn auth_middleware(
 /// Extract token from request extensions
 fn get_token(request: &axum::http::Request<axum::body::Body>) -> Option<CapabilityToken> {
     request.extensions().get::<CapabilityToken>().cloned()
+}
+
+/// Single choke-point audit write for a denied authentication attempt. Every
+/// unauthorized query is recorded here (with a `denied` outcome) before the
+/// 401 is returned, so the audit ledger is the authoritative record of access
+/// attempts regardless of which endpoint was targeted.
+fn log_denied(state: &AppState, reason: &str) {
+    let _ = state.audit_ledger.append(
+        "unknown".to_string(),
+        "authentication".to_string(),
+        format!("authenticate/{reason}"),
+        None,
+        None,
+        None,
+        "denied".to_string(),
+    );
 }
 
 /// Verify token endpoint
@@ -953,11 +986,15 @@ async fn query_audit(
 
 async fn check_audit_integrity(
     State(state): State<AppState>,
-    request: axum::http::Request<axum::body::Body>,
+    _request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<AuditIntegrityResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let valid = state.audit_ledger.verify_chain().await?;
-    Ok(Json(AuditIntegrityResponse { valid }))
+    if valid {
+        Ok(Json(AuditIntegrityResponse { valid }))
+    } else {
+        // Surface a 500 so monitoring (curl -f / alertmanager) flags a broken chain.
+        Err(ApiError::Internal("audit ledger integrity violation".to_string()))
+    }
 }
 
 async fn generate_compliance_report(

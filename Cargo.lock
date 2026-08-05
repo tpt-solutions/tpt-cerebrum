@@ -7442,6 +7442,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sled",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tonic",
@@ -7480,6 +7481,7 @@ dependencies = [
 name = "tpt-cerebrum-chronos"
 version = "0.1.0"
 dependencies = [
+ "ahash 0.8.12",
  "anyhow",
  "chrono",
  "nalgebra",
@@ -7606,6 +7608,24 @@ dependencies = [
  "tracing",
  "uuid",
 ]
+
+[[package]]
+name = "tpt-cerebrum-e2e"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "nalgebra",
+ "tempfile",
+ "tokio",
+ "tpt-cerebrum-connectome-store",
+ "tpt-cerebrum-dicom",
+ "tpt-cerebrum-stream",
+ "tpt-cerebrum-tsdb",
+]
+
+[[package]]
+name = "tpt-cerebrum-harmonize"
+version = "0.1.0"
 
 [[package]]
 name = "tpt-cerebrum-nexus"

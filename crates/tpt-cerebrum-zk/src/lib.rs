@@ -567,6 +567,80 @@ pub fn run_feasibility_spike() -> Result<()> {
 
 use std::time::Instant;
 
+/// Optional verified-export code path (feature `verified-export`).
+///
+/// Wraps a computed graph-theoretic metric into a [`VerifiedExport`] bundle: a
+/// ZK-SNARK proof that the metric was computed correctly over the *private*
+/// connectome, without revealing the connectivity matrix. The standard query
+/// path does NOT call this — it is invoked only when a consumer explicitly
+/// requests a verified export, keeping the ZK track non-blocking per the
+/// Phase 0 ADR (TODO.md Phase 1: "first real proof target ... integrated as an
+/// optional verified-export code path").
+#[cfg(feature = "verified-export")]
+pub mod verified_export {
+    use super::*;
+
+    /// A verified, exportable metric bundle.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct VerifiedExport {
+        pub circuit_type: CircuitType,
+        pub proof: ZkProof,
+        /// Human-readable metric label (e.g. "edge_count").
+        pub metric_label: String,
+        /// The public metric value the proof attests to.
+        pub public_value: u64,
+        pub subject_id: String,
+    }
+
+    /// Flatten an undirected adjacency matrix to its upper-triangular entries.
+    pub fn flatten_upper_tri(adj: &[Vec<bool>]) -> Vec<bool> {
+        let n = adj.len();
+        let mut out = Vec::with_capacity(n.saturating_mul(n) / 2);
+        for i in 0..n {
+            for j in (i + 1)..n {
+                out.push(adj[i][j]);
+            }
+        }
+        out
+    }
+
+    /// Produce a verified export attesting that `adjacency` has exactly
+    /// `edge_count` edges, without revealing the matrix.
+    ///
+    /// Groth16 circuit-specific setup binds the proving/verifying keys to the
+    /// circuit's constraint *shape* (which scales with the adjacency length),
+    /// so keys are installed from the actual circuit the caller supplies rather
+    /// than a size-mismatched placeholder.
+    pub fn export_edge_count(
+        zk: &ZkSystem,
+        subject_id: &str,
+        adjacency: &[Vec<bool>],
+        edge_count: usize,
+    ) -> Result<VerifiedExport> {
+        let circuit = EdgeCountCircuit {
+            adjacency: flatten_upper_tri(adjacency),
+            expected_count: edge_count,
+            num_nodes: adjacency.len(),
+        };
+        if !zk.keys.read().contains_key(&CircuitType::EdgeCount) {
+            zk.setup(CircuitType::EdgeCount, circuit.clone())?;
+        }
+        let proof = zk.prove(CircuitType::EdgeCount, circuit)?;
+        Ok(VerifiedExport {
+            circuit_type: CircuitType::EdgeCount,
+            proof,
+            metric_label: "edge_count".to_string(),
+            public_value: edge_count as u64,
+            subject_id: subject_id.to_string(),
+        })
+    }
+
+    /// Verify a [`VerifiedExport`] bundle end-to-end.
+    pub fn verify_export(zk: &ZkSystem, export: &VerifiedExport) -> Result<bool> {
+        zk.verify(&export.proof)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,5 +687,23 @@ mod tests {
         let hash2 = zk_system.hash_bytes(data);
         assert_eq!(hash1, hash2);
         assert_eq!(hash1.len(), 64); // Blake3 = 32 bytes = 64 hex chars
+    }
+
+    #[cfg(feature = "verified-export")]
+    #[test]
+    fn test_verified_export_edge_count_roundtrip() {
+        use crate::verified_export::{export_edge_count, verify_export, flatten_upper_tri};
+        let zk = ZkSystem::new(ZkConfig::default());
+        // Triangle graph: 3 nodes, 3 edges.
+        let adj = vec![
+            vec![false, true, true],
+            vec![true, false, true],
+            vec![true, true, false],
+        ];
+        let export = export_edge_count(&zk, "subj-1", &adj, 3).unwrap();
+        assert!(verify_export(&zk, &export).unwrap());
+        assert_eq!(export.public_value, 3);
+        assert_eq!(export.metric_label, "edge_count");
+        assert_eq!(flatten_upper_tri(&adj).len(), 3);
     }
 }

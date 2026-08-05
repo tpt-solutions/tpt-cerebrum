@@ -882,4 +882,36 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         assert!(service.verify_token(&token).is_err());
     }
+
+    /// Forged/expired capability token must be rejected. Here we take a validly
+    /// issued token, corrupt a byte of its serialized form (simulating a forged
+    /// or tampered credential), and assert the verifier never accepts it.
+    #[test]
+    fn test_forged_signature_rejected() {
+        let root_key = RootKeyPair::generate();
+        let service = CapabilityService::new(root_key, Duration::from_secs(3600));
+
+        let token = service.issue_token(
+            "researcher_1".to_string(),
+            DataClass::EegRaw,
+            Action::Read,
+            Some("cohort_1".to_string()),
+            None,
+            None,
+        ).unwrap();
+        assert!(service.verify_token(&token).is_ok());
+
+        // Corrupt the last character of the serialized token so the embedded
+        // Ed25519 signature no longer matches the signed payload.
+        let mut serialized = token.to_string().unwrap();
+        let last = serialized.pop().unwrap();
+        let flipped = if last == 'A' { 'B' } else { 'A' };
+        serialized.push(flipped);
+
+        let accepted = match CapabilityToken::from_string(&serialized) {
+            Ok(forged) => service.verify_token(&forged).is_ok(),
+            Err(_) => false, // failed to even parse the tampered token
+        };
+        assert!(!accepted, "a forged/tampered capability token must be rejected");
+    }
 }

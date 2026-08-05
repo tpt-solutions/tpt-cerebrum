@@ -104,6 +104,28 @@ services:
     depends_on:
       - api
 
+  # Scheduled audit-ledger integrity check. Polls the API's /audit/integrity
+  # endpoint; the endpoint recomputes the Blake3 hash chain and returns non-200
+  # on any mismatch (tampering/ corruption). Logs a failure if the chain breaks.
+  audit-integrity:
+    image: curlimages/curl:latest
+    depends_on:
+      - api
+    environment:
+      - AUDIT_INTEGRITY_URL=http://api:8080/audit/integrity
+      - CHECK_INTERVAL_SECONDS=300
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] checking audit ledger integrity..."
+          if ! curl -fsS "$$AUDIT_INTEGRITY_URL" >/dev/null; then
+            echo "AUDIT LEDGER INTEGRITY CHECK FAILED" >&2
+          fi
+          sleep "$$CHECK_INTERVAL_SECONDS"
+        done
+    restart: unless-stopped
+
 volumes:
   minio_data:
   connectome_store_data:

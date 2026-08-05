@@ -1,0 +1,23 @@
+[package]
+name = "tpt-cerebrum-e2e"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+repository.workspace = true
+
+[dependencies]
+tpt-cerebrum-stream = { path = "../tpt-cerebrum-stream" }
+tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
+tpt-cerebrum-dicom = { path = "../tpt-cerebrum-dicom" }
+tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
+nalgebra = { workspace = true }
+tempfile = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tokio = { version = "1.35", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

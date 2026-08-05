@@ -1,0 +1,22 @@
+[tool.tarpaulin]
+# Phase 1 unit-test coverage target. The CI coverage job fails if the workspace
+# falls below this threshold. Raised incrementally as the engines mature.
+fail_under = 60
+outcome = ["Xml", "Html"]
+output_dir = "target/coverage"
+# Integration/e2e lives in tpt-cerebrum-e2e (covered separately); benches excluded.
+exclude-files = ["*/tests/*", "*/benches/*", "*/src/bin/*"]
+# Engines that must hold their coverage: the two from-scratch stores are the
+# highest-risk items in the roadmap, so they are named explicitly.
+cov-ignore = []
+
+[tool.tarpaulin.coverage-targets]
+# Per-crate soft targets (informational; not yet hard-failing in CI).
+tpt-cerebrum-capability = 80
+tpt-cerebrum-audit = 80
+tpt-cerebrum-connectome-store = 70
+tpt-cerebrum-tsdb = 70
+tpt-cerebrum-stream = 70
+tpt-cerebrum-dicom = 70
+tpt-cerebrum-nexus = 60
+tpt-cerebrum-chronos = 60
