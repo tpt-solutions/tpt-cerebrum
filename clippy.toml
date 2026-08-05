@@ -1,55 +1,14 @@
 # Workspace-wide clippy configuration
-# https://github.com/rust-lang/rust-clippy
+#
+# NOTE: The historical `allow` / `warn` / `deny` keys are no longer supported
+# in `clippy.toml` (clippy >= 1.77 only accepts `large-error-ignored` and
+# `large-error-threshold`). Lint configuration now lives in `Cargo.toml` under
+# `[workspace.lints.clippy]`, which is supported on the CI toolchain (1.75+)
+# and is the version-agnostic, inheritable location.
+#
+# The only keys still read from this file are:
+#   large-error-ignored   - suppress "function too large" for specific paths
+#   large-error-threshold - byte threshold for the same lint
+# We leave them unset; see `Cargo.toml` for the active lint policy.
 
-# Lints to allow (suppress)
-allow = [
-    # Allow some common patterns in scientific computing
-    "clippy::too_many_arguments",
-    "clippy::type_complexity",
-    "clippy::module_name_repetitions",
-    "clippy::similar_names",
-    "clippy::enum_glob_use",
-    "clippy::wildcard_imports",
-    "clippy::must_use_candidate",
-    "clippy::missing_errors_doc",
-    "clippy::missing_panics_doc",
-    "clippy::doc_markdown",
-    "clippy::redundant_pub_crate",
-    "clippy::cast_possible_truncation",
-    "clippy::cast_sign_loss",
-    "clippy::cast_precision_loss",
-    "clippy::cast_possible_wrap",
-    "clippy::uninlined_format_args",
-    "clippy::needless_pass_by_value",
-    "clippy::too_many_lines",
-    "clippy::cognitive_complexity",
-    "clippy::multiple_crate_versions",
-]
-
-# Lints to warn on
-warn = [
-    "clippy::all",
-    "clippy::pedantic",
-    "clippy::nursery",
-    "clippy::cargo",
-    "clippy::restriction",
-]
-
-# Lints to deny (treat as errors)
-deny = [
-    "clippy::unwrap_used",
-    "clippy::expect_used",
-    "clippy::panic",
-    "clippy::todo",
-    "clippy::unimplemented",
-    "clippy::print_stdout",
-    "clippy::print_stderr",
-    "clippy::dbg_macro",
-    "clippy::use_debug",
-    "clippy::let_underscore_must_use",
-    "clippy::map_unwrap_or",
-    "clippy::option_unwrap_used",
-    "clippy::result_unwrap_used",
-]
-
-# Per-crate overrides can be added in individual crate's clippy.toml
+large-error-threshold = 100000

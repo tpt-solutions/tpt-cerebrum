@@ -20,7 +20,7 @@ parking_lot = { workspace = true }
 nifti = "0.5"
 dicom = "0.10"
 ndarray = { workspace = true }
-nalgebra = { workspace = true }
+nalgebra = { workspace = true, features = ["serde-serialize"] }
 image = "0.24"
 
 [dev-dependencies]

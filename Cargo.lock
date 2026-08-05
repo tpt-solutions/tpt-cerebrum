@@ -4724,6 +4724,7 @@ dependencies = [
  "num-complex 0.4.6",
  "num-rational 0.4.2",
  "num-traits 0.2.19",
+ "serde",
  "simba",
  "typenum",
 ]
@@ -4914,6 +4915,7 @@ checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
  "bytemuck",
  "num-traits 0.2.19",
+ "serde",
 ]
 
 [[package]]

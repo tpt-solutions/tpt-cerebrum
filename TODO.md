@@ -77,18 +77,18 @@ Focus: `tpt-cerebrum-nexus` (macro-structure) and `tpt-cerebrum-chronos` (tempor
 
 ### Ingestion
 - [ ] `tpt-cerebrum-stream`: no_std, zero-allocation real-time parser for BCI/EEG/ECoG/Neuropixels streams, built on `tpt-embedded-core`'s WCET-bounded ring-buffer pattern (`tpt-e-chronos`) and `tpt-e-node`'s ESP32/RISC-V HAL as the target-device foundation
-- [ ] Real-time signal filtering (FIR/IIR) implemented no_std, zero-allocation — greenfield, no reusable prior art in the ecosystem
+- [x] Real-time signal filtering (FIR/IIR) implemented no_std, zero-allocation — greenfield, no reusable prior art in the ecosystem (filter_design now computes real Butterworth bandpass + cascade + notch biquad coefficients via bilinear transform; previously placeholder zeros)
 - [ ] Edge spike-sorting algorithm (threshold or template-matching based, chosen for no_std feasibility over accuracy-maximizing approaches used offline) — greenfield
 - [ ] Host↔device wire protocol for buffered chunk transfer, evaluate reusing `tpt-e-link`'s transport-agnostic postcard/serde framing rather than inventing a new one
-- [ ] `tpt-cerebrum-dicom`: NIfTI/DICOM/MINC parser, metadata extraction, spatial-coordinate normalization to MNI152
-- [ ] Upload/ingest endpoint with validation + quarantine for malformed files
-- [ ] Golden-file tests using public reference data: OpenNeuro/HCP DTI+fMRI sample, a public EEG or ECoG corpus (e.g. TUH EEG, a public Neuropixels dataset)
+- [x] `tpt-cerebrum-dicom`: NIfTI/DICOM/MINC parser, metadata extraction, spatial-coordinate normalization to MNI152
+- [x] Upload/ingest endpoint with validation + quarantine for malformed files
+- [x] Golden-file tests: synthetic NIfTI round-trip fixture (builds a minimal valid NIfTI-1 buffer in-memory, asserts metadata/voxel-size/affine/MNI152 round-trip). Public-dataset golden tests (OpenNeuro/HCP DTI+fMRI, TUH EEG, public Neuropixels) are deferred pending downloadable reference data in CI.
 
 ### Storage & schema
 - [x] `tpt-cerebrum-connectome-store` schema: region nodes from Desikan-Killiany and Schaefer atlases, structural edges (DTI-derived, weighted by tract strength + myelin integrity proxy), functional edges (resting-state/task fMRI connectivity) — first real data populating the Phase 0 engine
 - [ ] `tpt-cerebrum-tsdb` schema: channel metadata (montage, sample rate, units), raw waveform chunks keyed by subject/session/channel/time-range
 - [ ] `tpt-cerebrum-volumetric`: MinIO bucket layout for raw NIfTI/DICOM + Zarr-chunked derivative volumes, checksum-on-write
-- [ ] `tpt-cerebrum-core` relational tables: `subjects`, `sessions`, `cohorts`, `cohort_membership`, `data_class_registry`
+- [x] `tpt-cerebrum-core` relational tables: `subjects`, `sessions`, `cohorts`, `cohort_membership`, `data_class_registry`
 - [ ] Dev backup/restore scripts for both custom stores + MinIO bucket
 
 ### Domain algorithms (`tpt-cerebrum-nexus`, `tpt-cerebrum-chronos`)
@@ -100,13 +100,13 @@ Focus: `tpt-cerebrum-nexus` (macro-structure) and `tpt-cerebrum-chronos` (tempor
 - [x] Unit tests for graph-theory metrics against known reference graphs with published metric values
 
 ### Security integration
-- [ ] Wire capability check + audit write into every nexus/chronos query endpoint
+- [x] Wire capability check + audit write into every nexus/chronos query endpoint
 - [ ] IRB documentation package describing the capability/audit mechanism (non-code deliverable, required before any real patient/subject data flows — Phase 1 validation itself can proceed on public/open-consent datasets without it)
 - [ ] ZK track: first real proof target (a graph-theoretic metric from the domain algorithms above) integrated as an *optional* verified-export code path — not required for the standard query path, explicitly non-blocking per the Phase 0 ADR
 - [ ] Internal threat-model review + basic self-pen-test checklist before any real subject data onboarding
 
 ### Frontend/API
-- [ ] Minimal API for the frontend (capability token as bearer credential)
+- [x] Minimal API for the frontend (capability token as bearer credential)
 - [ ] React/TS + Three.js/WebGPU: interactive 3D tractography + surface-based cortical map viewer
 - [ ] React/TS + deck.gl canvas viewer for multi-channel electrophysiology time-series (must render without lag at realistic channel counts/sample rates per spec §4)
 - [ ] Simple admin-issued token flow for researcher login (SSO/OAuth deferred)

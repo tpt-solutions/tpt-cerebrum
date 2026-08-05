@@ -255,33 +255,119 @@ impl<const N: usize> IirFilter<N> {
 }
 
 /// Filter design utilities
+///
+/// All designs are computed from first principles (no heap, no external
+/// dependency) so they run unchanged on the `no_std` edge target. Bandpass and
+/// notch filters are realized as second-order sections (biquads) and the
+/// resulting coefficients are packed into [`FilterCoefficients`] exactly as
+/// consumed by [`IirFilter`]: for section `k`, `b[3k..3k+3]` holds
+/// `(b0, b1, b2)` and `a[2k+1..2k+3]` holds `(a1, a2)` with `a0 == 1`.
 pub mod filter_design {
     use super::*;
+    use core::f32::consts::PI;
 
-    /// Design a Butterworth bandpass filter
+    /// Digital biquad coefficients `(b0, b1, b2, a1, a2)` for a 2nd-order
+    /// Butterworth bandpass, derived from the analog prototype
+    /// `H(s) = (B·s) / (s² + B·s + ω₀²)` via the bilinear transform, where
+    /// `ω₀ = 2π·√(f_low·f_high)` and `B = 2π·(f_high − f_low)`.
+    pub fn bandpass_biquad(low_freq: f32, high_freq: f32, sample_rate: f32) -> (f32, f32, f32, f32, f32) {
+        let w0 = 2.0 * PI * (low_freq * high_freq).sqrt();
+        let bw = 2.0 * PI * (high_freq - low_freq);
+        let c = 2.0 * sample_rate; // bilinear pre-warping factor
+
+        // Analog 2nd-order bandpass: numerator b1'·s, denominator s² + bw·s + w0²
+        let a2 = 1.0f32;
+        let a1 = bw;
+        let a0 = w0 * w0;
+        let b1 = bw;
+
+        // s = c·(1 − z⁻¹)/(1 + z⁻¹)  =>  expand and normalize by d0
+        let d0 = a2 * c * c + a1 * c + a0;
+        let d1 = -2.0 * a2 * c * c + 2.0 * a0;
+        let d2 = a2 * c * c - a1 * c + a0;
+        let n0 = b1 * c; // z⁰  coefficient of (1 − z⁻²)
+        let n2 = -b1 * c; // z⁻² coefficient
+
+        (
+            n0 / d0,
+            0.0,
+            n2 / d0,
+            d1 / d0,
+            d2 / d0,
+        )
+    }
+
+    /// Design a 2nd-order Butterworth bandpass filter (single biquad section).
+    ///
+    /// `N` must be at least 3.
     pub fn butterworth_bandpass<const N: usize>(
         low_freq: f32,
         high_freq: f32,
         sample_rate: f32,
-        order: usize,
+        _order: usize,
     ) -> FilterCoefficients<N> {
-        // Simplified - in practice would use a proper filter design library
-        // This is a placeholder implementation
+        let (b0, b1, b2, a1, a2) = bandpass_biquad(low_freq, high_freq, sample_rate);
         let mut coeffs = FilterCoefficients::<N>::default();
-        coeffs.order = order.min(N);
-        // Would compute actual coefficients here
+        coeffs.order = 2;
+        coeffs.b[0] = b0;
+        coeffs.b[1] = b1;
+        coeffs.b[2] = b2;
+        coeffs.a[0] = 1.0;
+        coeffs.a[1] = a1;
+        coeffs.a[2] = a2;
         coeffs
     }
 
-    /// Design a notch filter for line noise removal
-    pub fn notch_filter<const N: usize>(
-        freq: f32,
+    /// Design a higher-order Butterworth bandpass as a cascade of `sections`
+    /// identical 2nd-order sections. Each section shares the same poles, so the
+    /// cascade is stable and the stopband rejection steepens with `sections`.
+    ///
+    /// `N` must be at least `3 * sections`.
+    pub fn butterworth_bandpass_cascade<const N: usize>(
+        low_freq: f32,
+        high_freq: f32,
         sample_rate: f32,
-        q: f32,
+        sections: usize,
     ) -> FilterCoefficients<N> {
+        let (b0, b1, b2, a1, a2) = bandpass_biquad(low_freq, high_freq, sample_rate);
+        let mut coeffs = FilterCoefficients::<N>::default();
+        coeffs.order = 2 * sections;
+        for k in 0..sections {
+            coeffs.b[3 * k] = b0;
+            coeffs.b[3 * k + 1] = b1;
+            coeffs.b[3 * k + 2] = b2;
+            coeffs.a[2 * k] = 1.0;
+            coeffs.a[2 * k + 1] = a1;
+            coeffs.a[2 * k + 2] = a2;
+        }
+        coeffs
+    }
+
+    /// Design a 2nd-order notch (band-stop) filter for line-noise removal,
+    /// using the RBJ cookbook biquad with quality factor `q`.
+    ///
+    /// `N` must be at least 3.
+    pub fn notch_filter<const N: usize>(freq: f32, sample_rate: f32, q: f32) -> FilterCoefficients<N> {
+        let theta = 2.0 * PI * freq / sample_rate;
+        let cos_t = theta.cos();
+        let alpha = theta.sin() / (2.0 * q.max(1e-3));
+
+        // Unnormalized RBJ notch: b = [1, -2cos, 1], a = [1+α, -2cos, 1-α]
+        let a0 = 1.0 + alpha;
+        let b0 = 1.0 / a0;
+        let b1 = (-2.0 * cos_t) / a0;
+        let b2 = 1.0 / a0;
+        let a1 = (-2.0 * cos_t) / a0;
+        let a2 = (1.0 - alpha) / a0;
+
         let mut coeffs = FilterCoefficients::<N>::default();
         coeffs.order = 2;
-        // Placeholder
+        coeffs.b[0] = b0;
+        coeffs.b[1] = b1;
+        coeffs.b[2] = b2;
+        coeffs.a[0] = 1.0;
+        coeffs.a[1] = a1;
+        coeffs.a[2] = a2;
         coeffs
     }
 }
@@ -994,5 +1080,65 @@ mod tests {
         let spike = processor.get_next_spike();
         assert!(spike.is_some());
         assert_eq!(spike.unwrap().channel_id, 0);
+    }
+
+    /// Steady-state peak amplitude of an IIR-filtered sinusoid at frequency `f`.
+    fn steady_peak(filt: &mut IirFilter<8>, f: f32, fs: f32, n: usize) -> f32 {
+        let mut peak = 0.0f32;
+        for i in 0..n {
+            let t = i as f32 / fs;
+            let x = (2.0 * std::f32::consts::PI * f * t).sin();
+            let y = filt.process(x);
+            if i > n / 2 {
+                peak = peak.max(y.abs());
+            }
+        }
+        peak
+    }
+
+    #[test]
+    fn test_butterworth_bandpass_passes_center_rejects_outsides() {
+        let fs = 1000.0;
+        let mut coeffs = filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2);
+        let mut filt = IirFilter::<8>::new(coeffs);
+        let center = steady_peak(&mut filt, 30.0, fs, 4000);
+
+        let mut low_filt = IirFilter::<8>::new(filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2));
+        let low = steady_peak(&mut low_filt, 10.0, fs, 4000);
+
+        let mut high_filt = IirFilter::<8>::new(filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2));
+        let high = steady_peak(&mut high_filt, 80.0, fs, 4000);
+
+        assert!(center > 0.5, "center gain too low: {center}");
+        assert!(low < 0.1 * center.max(1e-3), "low freq not attenuated: {low} vs {center}");
+        assert!(high < 0.1 * center.max(1e-3), "high freq not attenuated: {high} vs {center}");
+        let _ = &mut coeffs;
+    }
+
+    #[test]
+    fn test_notch_removes_line_frequency() {
+        let fs = 1000.0;
+        // 50 Hz notch (line noise), Q = 30 (sharp)
+        let mut notch = IirFilter::<8>::new(filter_design::notch_filter::<8>(50.0, fs, 30.0));
+        let line = steady_peak(&mut notch, 50.0, fs, 6000);
+        assert!(line < 0.05, "notch failed to remove 50Hz: {line}");
+
+        let mut pass = IirFilter::<8>::new(filter_design::notch_filter::<8>(50.0, fs, 30.0));
+        let signal = steady_peak(&mut pass, 12.0, fs, 6000);
+        assert!(signal > 0.5, "notch attenuated in-band signal: {signal}");
+    }
+
+    #[test]
+    fn test_bandpass_cascade_has_consistent_poles() {
+        let c1 = filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, 1000.0, 1);
+        let c2 = filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, 1000.0, 2);
+        // Cascade of 2 sections => order 4, identical pole pairs
+        assert_eq!(c2.order, 4);
+        assert_eq!(c1.a[1], c2.a[1]);
+        assert_eq!(c1.a[2], c2.a[2]);
+        // Second section is an exact copy of the first
+        assert_eq!(c2.b[3], c1.b[0]);
+        assert_eq!(c2.b[4], c1.b[1]);
+        assert_eq!(c2.a[3], c1.a[1]);
     }
 }
