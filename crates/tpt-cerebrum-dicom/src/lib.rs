@@ -14,6 +14,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod deface;
+
 use anyhow::{Context, Result};
 use nalgebra::Matrix4;
 use nifti::NiftiObject;

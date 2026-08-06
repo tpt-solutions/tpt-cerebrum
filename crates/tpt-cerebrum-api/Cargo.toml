@@ -11,6 +11,7 @@ description = "Unified API layer for tpt-cerebrum (Phase 1+)"
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
+ahash = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
@@ -31,6 +32,9 @@ tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
 tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
 tpt-cerebrum-federation = { path = "../tpt-cerebrum-federation" }
 tpt-cerebrum-soma = { path = "../tpt-cerebrum-soma" }
+tpt-cerebrum-stream = { path = "../tpt-cerebrum-stream" }
+nalgebra = { workspace = true }
+postcard = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

@@ -1,4 +1,4 @@
-//! tpt-cerebrum-api: Unified API layer for tpt-cerebrum (Phase 1+)
+﻿//! tpt-cerebrum-api: Unified API layer for tpt-cerebrum (Phase 1+)
 //!
 //! This crate provides:
 //! - RESTful API endpoints for all domain modules
@@ -7,11 +7,12 @@
 //! - Request/response types with OpenAPI documentation
 
 use std::sync::Arc;
+use std::path::Path as FsPath;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     http::{HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Json},
@@ -31,7 +32,7 @@ use uuid::Uuid;
 use tpt_cerebrum_core::{CerebrumCore, CapabilityToken, CoreError};
 use tpt_cerebrum_capability::{CapabilityVerifier, ResourceClass, Action, Scope};
 use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome, create_audit_event, query_fingerprint};
-use tpt_cerebrum_nexus::{NexusModule, TractographyConfig, FunctionalConnectivityConfig, TractographyResult, FunctionalConnectivityResult, GraphMetrics};
+use tpt_cerebrum_nexus::{NexusModule, TractographyConfig, FunctionalConnectivityConfig, TractographyResult, FunctionalConnectivityResult};
 use tpt_cerebrum_chronos::{ChronosModule, SpikeSortingConfig, LfpAnalysisConfig, ErpConfig, SpikeSortingResult, LfpAnalysisResult, ErpResult};
 use tpt_cerebrum_cytos::{CytosModule, ScRnaSeqData, SpatialTranscriptomicsData, SpatialFormat, CellAnnotationResult, CrossScaleTarget, CrossScaleResult};
 use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricMetadata, VolumetricFormat};
@@ -72,6 +73,8 @@ pub struct AppState {
     pub connectome_store: Arc<ConnectomeStore>,
     pub capability_verifier: Arc<CapabilityVerifier>,
     pub audit_ledger: Arc<AuditLedger>,
+    /// API configuration (CORS origins, bind address, etc.).
+    pub config: ApiConfig,
     /// `tpt-soma` interop client. Defaults to [`MockSomaClient`] (no server); swap for
     /// `HttpSomaClient` once a real `tpt-soma` partner server exists.
     pub soma_client: Arc<dyn SomaClient + Send + Sync>,
@@ -101,15 +104,16 @@ impl AppState {
             connectome_store,
             capability_verifier,
             audit_ledger,
+            config: ApiConfig::default(),
             soma_client: Arc::new(MockSomaClient::default()),
         }
     }
 }
 
 /// Create the API router
-pub fn create_router(state: AppState) -> Router {
+pub fn create_router(config: &ApiConfig, state: AppState) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(state.core.config().cors_origins.clone().into_iter().map(|o| o.parse().unwrap()).collect::<Vec<_>>())
+        .allow_origin(config.cors_origins.clone().into_iter().map(|o| o.parse().unwrap()).collect::<Vec<_>>())
         .allow_methods(Any)
         .allow_headers(Any)
         .allow_credentials(true);
@@ -278,10 +282,10 @@ async fn verify_token(
 
     Ok(Json(VerifyTokenResponse {
         valid: true,
-        subject: token.subject,
-        resource_class: token.effective_resource_class().to_string(),
+        subject: token.subject.clone(),
+        resource_class: token.effective_resource_class().as_str().to_string(),
         action: format!("{:?}", token.effective_action()),
-        expires_at: token.expiry,
+        expires_at: token.expiry(),
     }))
 }
 
@@ -292,20 +296,17 @@ async fn issue_token(
 ) -> Result<Json<IssueTokenResponse>, ApiError> {
     // In practice, would verify admin capability
     let token = state.capability_verifier.issue_token(
-        &payload.subject,
+        payload.subject.clone(),
         ResourceClass::from_str(&payload.resource_class),
-        Action::from_str(&payload.action),
-        Scope {
-            cohort: payload.cohort,
-            subject: payload.subject_id,
-            dataset: None,
-        },
-        payload.expiry_hours,
+        Action::from_str(&payload.action).unwrap_or(Action::Read),
+        payload.cohort.clone(),
+        payload.subject_id.clone(),
+        Some(Duration::from_secs(payload.expiry_hours as u64 * 3600)),
     )?;
 
     Ok(Json(IssueTokenResponse {
         token: token.to_base64()?,
-        expires_at: token.expiry,
+        expires_at: token.expiry(),
     }))
 }
 
@@ -314,21 +315,19 @@ async fn issue_token(
 // ========================================================================
 
 async fn list_subjects(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Query(params): Query<ListSubjectsParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<SubjectResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let subjects = state.core.list_subjects(&token, params.cohort_id.as_deref(), params.limit, params.offset).await?;
     Ok(Json(subjects.into_iter().map(Into::into).collect()))
 }
 
 async fn create_subject(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<CreateSubjectRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SubjectResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let subject = tpt_cerebrum_core::Subject {
         id: Uuid::new_v4().to_string(),
         external_id: payload.external_id,
@@ -345,23 +344,21 @@ async fn create_subject(
 }
 
 async fn get_subject(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SubjectResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let subject = state.core.get_subject(&token, &id).await?
         .ok_or(ApiError::NotFound("Subject not found".to_string()))?;
     Ok(Json(subject.into()))
 }
 
 async fn update_subject(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(payload): Json<UpdateSubjectRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SubjectResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let mut subject = state.core.get_subject(&token, &id).await?
         .ok_or(ApiError::NotFound("Subject not found".to_string()))?;
 
@@ -378,22 +375,20 @@ async fn update_subject(
 }
 
 async fn delete_subject(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would delete from database
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_sessions(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(subject_id): Path<String>,
     Query(params): Query<ListSessionsParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<SessionResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let sessions = state.core.list_sessions(&token, &subject_id, params.limit, params.offset).await?;
     Ok(Json(sessions.into_iter().map(Into::into).collect()))
 }
@@ -403,11 +398,10 @@ async fn list_sessions(
 // ========================================================================
 
 async fn create_session(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<CreateSessionRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SessionResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let session = tpt_cerebrum_core::Session {
         id: Uuid::new_v4().to_string(),
         subject_id: payload.subject_id,
@@ -423,33 +417,30 @@ async fn create_session(
 }
 
 async fn get_session(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SessionResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let session = state.core.get_session(&token, &id).await?
         .ok_or(ApiError::NotFound("Session not found".to_string()))?;
     Ok(Json(session.into()))
 }
 
 async fn update_session(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(payload): Json<UpdateSessionRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SessionResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would update in database
     Ok(Json(SessionResponse::default()))
 }
 
 async fn delete_session(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -458,21 +449,19 @@ async fn delete_session(
 // ========================================================================
 
 async fn list_cohorts(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Query(params): Query<ListCohortsParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<CohortResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would query database
     Ok(Json(vec![]))
 }
 
 async fn create_cohort(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<CreateCohortRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CohortResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let cohort = tpt_cerebrum_core::Cohort {
         id: Uuid::new_v4().to_string(),
         name: payload.name,
@@ -485,51 +474,46 @@ async fn create_cohort(
 }
 
 async fn get_cohort(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CohortResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would query database
     Ok(Json(CohortResponse::default()))
 }
 
 async fn update_cohort(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(payload): Json<UpdateCohortRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CohortResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     Ok(Json(CohortResponse::default()))
 }
 
 async fn delete_cohort(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_cohort_members(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<SubjectResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let subjects = state.core.get_cohort_members(&token, &id).await?;
     Ok(Json(subjects.into_iter().map(Into::into).collect()))
 }
 
 async fn add_cohort_member(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(payload): Json<AddCohortMemberRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CohortMembershipResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let membership = state.core.add_subject_to_cohort(&token, &id, &payload.subject_id, &payload.added_by).await?;
     Ok(Json(membership.into()))
 }
@@ -539,89 +523,81 @@ async fn add_cohort_member(
 // ========================================================================
 
 async fn get_structural_connectome(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(subject_id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<GraphMetricsResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metrics = state.nexus.get_structural_connectome(&token, &subject_id).await?;
     Ok(Json(metrics.into()))
 }
 
 async fn get_functional_connectome(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id)): Path<(String, String)>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<GraphMetricsResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metrics = state.nexus.get_functional_connectome(&token, &subject_id, &session_id).await?;
     Ok(Json(metrics.into()))
 }
 
 async fn get_graph_metrics(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(subject_id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<GraphMetricsResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metrics = state.nexus.compute_graph_metrics(&token, &subject_id).await?;
     Ok(Json(metrics.into()))
 }
 
 async fn query_neighbors(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(node_id): Path<String>,
     Query(params): Query<QueryNeighborsParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<NeighborResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let neighbors = state.nexus.query_neighbors(&token, &node_id, params.edge_type).await?;
     Ok(Json(neighbors.into_iter().map(Into::into).collect()))
 }
 
 async fn query_k_hop(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(node_id): Path<String>,
     Query(params): Query<QueryKHopParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<ConnectomeNodeResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let neighborhood = state.nexus.query_k_hop(&token, &node_id, params.k, params.edge_type).await?;
     Ok(Json(neighborhood.into_iter().map(Into::into).collect()))
 }
 
 async fn extract_subgraph(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<ExtractSubgraphRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SubgraphResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let subgraph = state.nexus.extract_subgraph(&token, &payload.node_ids).await?;
     Ok(Json(subgraph.into()))
 }
 
 async fn run_tractography(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<RunTractographyRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<TractographyResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.nexus.run_tractography(
         &token,
         &payload.subject_id,
         &payload.session_id,
-        &payload.dwi_path,
-        &payload.output_dir,
+        FsPath::new(&payload.dwi_path),
+        FsPath::new(&payload.output_dir),
     ).await?;
     Ok(Json(result.into()))
 }
 
 async fn compute_functional_connectivity(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<ComputeFcRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<FunctionalConnectivityResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would load fMRI data from volumetric store
     let fmri_data = nalgebra::DMatrix::zeros(payload.n_timepoints, payload.n_regions);
     let result = state.nexus.compute_functional_connectivity(
@@ -639,15 +615,40 @@ async fn compute_functional_connectivity(
 // ========================================================================
 
 async fn ingest_ephys_data(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<IngestEphysRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // Convert payload to channel configs and sample packets
-    let channel_configs: Vec<tpt_cerebrum_stream::ChannelConfig> = payload.channels.into_iter().map(Into::into).collect();
-    let sample_data: Vec<tpt_cerebrum_stream::SamplePacket> = payload.samples.into_iter().map(Into::into).collect();
-    
+    let channel_configs: Vec<tpt_cerebrum_stream::ChannelConfig> = payload
+        .channels
+        .into_iter()
+        .map(|c| tpt_cerebrum_stream::ChannelConfig {
+            channel_id: c.channel_id,
+            sample_rate: c.sample_rate,
+            gain: c.gain,
+            offset: c.offset,
+            unit: match c.unit.to_ascii_lowercase().as_str() {
+                "uv" | "microvolts" => tpt_cerebrum_stream::ChannelUnit::Microvolts,
+                "mv" | "millivolts" => tpt_cerebrum_stream::ChannelUnit::Millivolts,
+                "v" | "volts" => tpt_cerebrum_stream::ChannelUnit::Volts,
+                _ => tpt_cerebrum_stream::ChannelUnit::Digital,
+            },
+            enabled: c.enabled,
+        })
+        .collect();
+    let sample_data: Vec<tpt_cerebrum_stream::SamplePacket> = payload
+        .samples
+        .into_iter()
+        .map(|s| tpt_cerebrum_stream::SamplePacket {
+            timestamp_ns: s.timestamp_ns,
+            channel_id: s.channel_id,
+            sample: s.sample,
+            flags: s.flags,
+            checksum: 0,
+        })
+        .collect();
+
     state.chronos.ingest_ephys_data(
         &token,
         &payload.subject_id,
@@ -659,32 +660,29 @@ async fn ingest_ephys_data(
 }
 
 async fn run_spike_sorting(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SpikeSortingResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.chronos.run_spike_sorting(&token, &subject_id, &session_id, &channel_id).await?;
     Ok(Json(result.into()))
 }
 
 async fn run_lfp_analysis(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<LfpAnalysisResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.chronos.run_lfp_analysis(&token, &subject_id, &session_id, &channel_id).await?;
     Ok(Json(result.into()))
 }
 
 async fn extract_erp(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
     Json(payload): Json<ExtractErpRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<ErpResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.chronos.extract_erp(
         &token,
         &subject_id,
@@ -697,12 +695,11 @@ async fn extract_erp(
 }
 
 async fn compute_cfc(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id)): Path<(String, String)>,
     Json(payload): Json<ComputeCfcRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<PhaseAmplitudeCouplingResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.chronos.compute_cfc(
         &token,
         &subject_id,
@@ -716,12 +713,11 @@ async fn compute_cfc(
 }
 
 async fn compute_synchrony(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id)): Path<(String, String)>,
     Query(params): Query<ComputeSynchronyParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.chronos.compute_synchrony(&token, &subject_id, &session_id, &params.channel_ids).await?;
     Ok(Json(serde_json::to_value(result)?))
 }
@@ -731,79 +727,74 @@ async fn compute_synchrony(
 // ========================================================================
 
 async fn ingest_scrnaseq(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<IngestScRnaSeqRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<ScRnaSeqDataResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.cytos.ingest_scrnaseq(
         &token,
         &payload.subject_id,
         &payload.session_id,
-        &payload.file_path,
+        FsPath::new(&payload.file_path),
     ).await?;
     Ok(Json(result.into()))
 }
 
 async fn ingest_spatial_transcriptomics(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<IngestSpatialRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SpatialTranscriptomicsDataResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.cytos.ingest_spatial_transcriptomics(
         &token,
         &payload.subject_id,
         &payload.session_id,
-        &payload.file_path,
+        FsPath::new(&payload.file_path),
         payload.format,
     ).await?;
     Ok(Json(result.into()))
 }
 
 async fn run_cell_annotation(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id, dataset_id)): Path<(String, String, String)>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CellAnnotationResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
-    let result = state.cytos.run_cell_annotation(&token, &subject_id, &session_id, &dataset_id).await?;
+    let result = state.cytos.run_cell_annotation(&token, &subject_id, &session_id, &dataset_id, FsPath::new("")).await?;
     Ok(Json(result.into()))
 }
 
 async fn map_to_atlas(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path((subject_id, session_id, dataset_id)): Path<(String, String, String)>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     state.cytos.map_to_atlas(&token, &subject_id, &session_id, &dataset_id).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
 async fn cross_scale_query(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(region_id): Path<String>,
     Query(params): Query<CrossScaleQueryParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<CrossScaleResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
-    let result = state.cytos.cross_scale_query(&token, &region_id, params.target).await?;
+    let result = state.cytos.cross_scale_query(&token, &region_id, params.target, 1.0_f32).await?;
     Ok(Json(result.into()))
 }
 
 async fn get_gene_expression(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<GetGeneExpressionRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.cytos.get_gene_expression(
         &token,
         &payload.subject_id,
         &payload.region_id,
-        &payload.cell_type,
+        Some(payload.cell_type.as_str()),
         &payload.gene_symbols,
+        1.0_f32,
     ).await?;
     Ok(Json(serde_json::to_value(result)?))
 }
@@ -813,40 +804,37 @@ async fn get_gene_expression(
 // ========================================================================
 
 async fn upload_volumetric(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<UploadVolumetricRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<VolumetricMetadataResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metadata = state.core.upload_volumetric(
         &token,
         &payload.subject_id,
         &payload.session_id,
         payload.format,
         &payload.modality,
-        &payload.file_path,
+        FsPath::new(&payload.file_path),
     ).await?;
     Ok(Json(metadata.into()))
 }
 
 async fn get_volumetric_metadata(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<VolumetricMetadataResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metadata = state.volumetric.get_metadata(&object_id)
         .ok_or(ApiError::NotFound("Volumetric object not found".to_string()))?;
     Ok(Json(metadata.into()))
 }
 
 async fn download_volumetric(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
     Query(params): Query<DownloadVolumetricParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<axum::response::Response, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let metadata = state.volumetric.get_metadata(&object_id)
         .ok_or(ApiError::NotFound("Volumetric object not found".to_string()))?;
     
@@ -866,22 +854,20 @@ async fn download_volumetric(
 }
 
 async fn convert_to_zarr(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<ConvertToZarrResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let zarr_id = state.core.convert_to_zarr(&token, &object_id).await?;
     Ok(Json(ConvertToZarrResponse { zarr_id }))
 }
 
 async fn read_subvolume(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
     Query(params): Query<ReadSubvolumeParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<SubvolumeResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let data = state.core.read_subvolume(
         &token,
         &object_id,
@@ -893,12 +879,11 @@ async fn read_subvolume(
 }
 
 async fn list_volumetric(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(subject_id): Path<String>,
     Query(params): Query<ListVolumetricParams>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<VolumetricMetadataResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let objects = state.volumetric.list_objects(&subject_id, params.session_id.as_deref());
     Ok(Json(objects.into_iter().map(Into::into).collect()))
 }
@@ -908,30 +893,27 @@ async fn list_volumetric(
 // ========================================================================
 
 async fn list_channels(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<ChannelMetadataResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let channels = state.tsdb.list_channels();
     Ok(Json(channels.into_iter().map(Into::into).collect()))
 }
 
 async fn register_channel(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<RegisterChannelRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     state.core.register_channel(&token, payload.into()).await?;
     Ok(StatusCode::CREATED)
 }
 
 async fn write_time_series(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<WriteTimeSeriesRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<StatusCode, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     state.core.write_time_series(
         &token,
         &payload.subject_id,
@@ -944,11 +926,10 @@ async fn write_time_series(
 }
 
 async fn query_time_series(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<QueryTimeSeriesRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<QueryResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.core.query_time_series(
         &token,
         &payload.subject_id,
@@ -961,11 +942,10 @@ async fn query_time_series(
 }
 
 async fn query_time_series_aggregate(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<QueryTimeSeriesAggregateRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<QueryResultResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let result = state.core.query_time_series_aggregate(
         &token,
         &payload.subject_id,
@@ -983,20 +963,18 @@ async fn query_time_series_aggregate(
 // ========================================================================
 
 async fn list_data_classes(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<DataClassRegistryResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let classes = state.core.list_data_classes(&token).await?;
     Ok(Json(classes.into_iter().map(Into::into).collect()))
 }
 
 async fn register_data_class(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<RegisterDataClassRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<DataClassRegistryResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let class = tpt_cerebrum_core::DataClassRegistry {
         class_name: payload.class_name,
         description: payload.description,
@@ -1013,16 +991,16 @@ async fn register_data_class(
 // ========================================================================
 
 async fn query_audit(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<QueryAuditRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<Vec<AuditEventResponse>>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     // In practice, would query audit ledger
     Ok(Json(vec![]))
 }
 
 async fn check_audit_integrity(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     _request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<AuditIntegrityResponse>, ApiError> {
@@ -1038,9 +1016,7 @@ async fn check_audit_integrity(
 async fn generate_compliance_report(
     State(state): State<AppState>,
     Json(payload): Json<GenerateComplianceReportRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<ComplianceReportResponse>, ApiError> {
-    let token = get_token(&request).ok_or(ApiError::Unauthorized)?;
     let report = state.audit_ledger.generate_compliance_report(
         payload.subject_id.as_deref(),
         payload.cohort_id.as_deref(),
@@ -1055,9 +1031,9 @@ async fn generate_compliance_report(
 // ========================================================================
 
 async fn verify_capability(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<VerifyCapabilityRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<VerifyCapabilityResponse>, ApiError> {
     let token = CapabilityToken::from_base64(&payload.token)?;
     let result = state.capability_verifier.verify(&token);
@@ -1068,9 +1044,9 @@ async fn verify_capability(
 }
 
 async fn attenuate_token(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<AttenuateTokenRequest>,
-    request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<AttenuateTokenResponse>, ApiError> {
     let token = CapabilityToken::from_base64(&payload.token)?;
     let attenuated = state.capability_verifier.attenuate(
@@ -1081,6 +1057,7 @@ async fn attenuate_token(
             cohort: payload.cohort,
             subject: payload.subject,
             dataset: payload.dataset,
+            node_scope: None,
         },
     )?;
     Ok(Json(AttenuateTokenResponse {
@@ -1127,6 +1104,7 @@ fn parse_jsonl_ledger(jsonl: &str) -> std::result::Result<Vec<AuditEvent>, serde
 // ========================================================================
 
 async fn soma_query(
+    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<SomaQueryRequest>,
@@ -1679,8 +1657,8 @@ struct GraphMetricsResponse {
     computed_at: DateTime<Utc>,
 }
 
-impl From<GraphMetrics> for GraphMetricsResponse {
-    fn from(m: GraphMetrics) -> Self {
+impl From<StoreGraphMetrics> for GraphMetricsResponse {
+    fn from(m: StoreGraphMetrics) -> Self {
         Self {
             node_count: m.node_count,
             edge_count: m.edge_count,
@@ -2337,12 +2315,28 @@ struct ComplianceReportResponse {
 impl From<tpt_cerebrum_audit::ComplianceReport> for ComplianceReportResponse {
     fn from(r: tpt_cerebrum_audit::ComplianceReport) -> Self {
         Self {
-            subject_id: r.subject_id,
-            cohort_id: r.cohort_id,
-            start_time: r.start_time,
-            end_time: r.end_time,
+            subject_id: r.subject,
+            cohort_id: r.cohort,
+            start_time: r.start,
+            end_time: r.end,
             events: r.events.into_iter().map(Into::into).collect(),
-            generated_at: r.generated_at,
+            generated_at: Utc::now(),
+        }
+    }
+}
+
+impl From<tpt_cerebrum_audit::AuditEvent> for AuditEventResponse {
+    fn from(e: tpt_cerebrum_audit::AuditEvent) -> Self {
+        Self {
+            id: e.event_id,
+            actor: e.actor,
+            resource_class: e.resource_class,
+            action: e.action,
+            subject_id: e.subject_scope,
+            cohort_id: e.cohort_scope,
+            query_fingerprint: e.query_fingerprint,
+            outcome: e.outcome,
+            timestamp: chrono::DateTime::from_timestamp_nanos(e.timestamp_ns),
         }
     }
 }
@@ -2368,23 +2362,29 @@ pub enum ApiError {
     Capability(#[from] tpt_cerebrum_capability::CapabilityError),
     #[error("Audit error: {0}")]
     Audit(#[from] tpt_cerebrum_audit::AuditError),
+    #[error("Chronos error: {0}")]
+    Chronos(#[from] tpt_cerebrum_chronos::ChronosError),
+    #[error("Cytos error: {0}")]
+    Cytos(#[from] tpt_cerebrum_cytos::CytosError),
     #[error("Soma interop error: {0}")]
     Soma(#[from] anyhow::Error),
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
-        let (status, message) = match self {
-            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized"),
-            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.as_str()),
-            ApiError::NotFound(msg) => (StatusCode::NOT_FOUND, msg.as_str()),
-            ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.as_str()),
-            ApiError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.as_str()),
-            ApiError::Core(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string().as_str()),
-            ApiError::Serialization(e) => (StatusCode::BAD_REQUEST, e.to_string().as_str()),
-            ApiError::Capability(e) => (StatusCode::FORBIDDEN, e.to_string().as_str()),
-            ApiError::Audit(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string().as_str()),
-            ApiError::Soma(e) => (StatusCode::BAD_GATEWAY, e.to_string().as_str()),
+        let (status, message): (StatusCode, String) = match self {
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized".to_string()),
+            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
+            ApiError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
+            ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+            ApiError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+            ApiError::Core(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            ApiError::Serialization(e) => (StatusCode::BAD_REQUEST, e.to_string()),
+            ApiError::Capability(e) => (StatusCode::FORBIDDEN, e.to_string()),
+            ApiError::Audit(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            ApiError::Chronos(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            ApiError::Cytos(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            ApiError::Soma(e) => (StatusCode::BAD_GATEWAY, e.to_string()),
         };
 
         let body = Json(serde_json::json!({
@@ -2396,29 +2396,9 @@ impl IntoResponse for ApiError {
     }
 }
 
-// Extension trait for CapabilityToken
-impl CapabilityToken {
-    fn from_base64(s: &str) -> Result<Self, ApiError> {
-        let bytes = base64::decode(s).map_err(|_| ApiError::BadRequest("Invalid base64".to_string()))?;
-        postcard::from_bytes(&bytes).map_err(|_| ApiError::BadRequest("Invalid token format".to_string()))
-    }
-
-    fn to_base64(&self) -> Result<String, ApiError> {
-        let bytes = postcard::to_stdvec(self).map_err(|_| ApiError::Internal("Token serialization failed".to_string()))?;
-        Ok(base64::encode(bytes))
-    }
-}
-
-// Extension trait for CoreConfig
-impl CoreConfig {
-    fn cors_origins(&self) -> &[String] {
-        &[] // Would be configurable
-    }
-}
-
 // Main entry point
 pub async fn serve(config: ApiConfig, state: AppState) -> Result<()> {
-    let app = create_router(state);
+    let app = create_router(&config, state);
     let listener = tokio::net::TcpListener::bind(&config.addr).await?;
     info!("API server listening on {}", config.addr);
     axum::serve(listener, app).await?;

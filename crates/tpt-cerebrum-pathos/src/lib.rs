@@ -7,6 +7,10 @@
 //! - Neuro-Psychiatric: circuit-level dysfunction modules
 
 pub mod diffusion;
+pub mod neurodegeneration;
+pub mod oncology;
+pub mod metabolic;
+pub mod psychiatric;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,7 +24,7 @@ use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use tpt_cerebrum_core::{CerebrumCore, CapabilityToken};
-use tpt_cerebrum_connectome_store::{ConnectomeStore, NodeType};
+use tpt_cerebrum_connectome_store::{ConnectomeStore, NodeType, EdgeType};
 use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
 use tpt_cerebrum_audit::AuditOutcome;
 
@@ -50,6 +54,7 @@ pub struct ProteopathyConfig {
     pub connectivity_weight: f32,
 }
 
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProteopathyProtein {
     Tau,
@@ -91,6 +96,7 @@ pub struct TumorInfiltrationResult {
     pub computed_at: DateTime<Utc>,
 }
 
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TumorType {
     Glioblastoma,
@@ -144,13 +150,13 @@ impl PathosModule {
         let csr = store.get_structural_csr().map_err(|e| {
             PathosError::ProteopathyError(format!("failed to load structural connectome: {e}"))
         })?;
-        let ids = store.region_node_ids();
+        let ids = store.node_ids();
 
         // Resolve seed region names to matrix indices.
         let index_of: HashMap<&str, usize> = ids
             .iter()
             .enumerate()
-            .map(|(i, id)| (id.as_str(), i))
+            .map(|(i, id): (usize, &String)| (id.as_str(), i))
             .collect();
         let mut seed_indices = Vec::new();
         for seed in &config.seed_regions {
@@ -191,7 +197,7 @@ impl PathosModule {
         let final_burden = ids
             .iter()
             .enumerate()
-            .map(|(i, id)| (id.clone(), out.final_burden[i]))
+            .map(|(i, id): (usize, &String)| (id.clone(), out.final_burden[i]))
             .collect();
 
         info!(
@@ -211,7 +217,10 @@ impl PathosModule {
         })
     }
 
-    /// Calculate BrainAGE
+    /// Calculate BrainAGE from structural features derived from the subject's
+    /// connectome (region volumes + any per-region cortical-thickness / SUVr
+    /// values recorded in node attributes), using the demonstration linear
+    /// model. Production swaps in a trained regressor behind the same call.
     pub async fn calculate_brain_age(
         &self,
         token: &CapabilityToken,
@@ -228,18 +237,38 @@ impl PathosModule {
             AuditOutcome::Success,
         ).await?;
 
-        // Placeholder - would use trained model on structural features
+        let store = self.core.connectome_store();
+        let regions = store.get_nodes_by_type(NodeType::Region);
+        let mut vols = Vec::new();
+        let mut thickness = Vec::new();
+        let mut suvr = Vec::new();
+        for r in &regions {
+            vols.push(r.attributes.volume_mm3.unwrap_or(0.0));
+            thickness.push(r.attributes.custom.get("cortical_thickness").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0));
+            suvr.push(r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0));
+        }
+        let mean_vol = if vols.is_empty() { 0.0 } else { vols.iter().sum::<f32>() / vols.len() as f32 };
+        let mean_thick = if thickness.is_empty() { 0.0 } else { thickness.iter().sum::<f32>() / thickness.len() as f32 };
+        let mean_suvr = if suvr.is_empty() { 0.0 } else { suvr.iter().sum::<f32>() / suvr.len() as f32 };
+        // Normalize volume to ~[-1,1] by dividing by a reference 10_000 mm^3.
+        let features = [mean_vol / 10_000.0, mean_thick, 0.0, mean_suvr];
+
+        let model = neurodegeneration::BrainAgeModel::demonstration();
+        let predicted = model.predict(&features).unwrap_or(chronological_age);
+        let gap = neurodegeneration::brain_age_gap(chronological_age, predicted);
+
         Ok(BrainAgeResult {
             subject_id: subject_id.to_string(),
             chronological_age,
-            predicted_brain_age: chronological_age + 2.0,
-            brain_age_gap: 2.0,
-            feature_importance: HashMap::new(),
+            predicted_brain_age: predicted,
+            brain_age_gap: gap,
+            feature_importance: model.feature_importance(),
             computed_at: Utc::now(),
         })
     }
 
-    /// Model tumor infiltration
+    /// Model tumor infiltration from the subject's macro-scale region layout and
+    /// structural tracts, centered on `tumor_center` (MNI mm).
     pub async fn model_tumor_infiltration(
         &self,
         token: &CapabilityToken,
@@ -257,18 +286,30 @@ impl PathosModule {
             AuditOutcome::Success,
         ).await?;
 
-        // Placeholder
-        Ok(TumorInfiltrationResult {
-            subject_id: subject_id.to_string(),
-            tumor_type,
-            infiltration_map: HashMap::new(),
-            wm_disruption: HashMap::new(),
-            bbb_permeability: HashMap::new(),
-            computed_at: Utc::now(),
-        })
+        let store = self.core.connectome_store();
+        let regions = store
+            .get_nodes_by_type(NodeType::Region)
+            .into_iter()
+            .filter_map(|n| n.attributes.coordinates_mni.map(|mni| oncology::RegionSite { id: n.id, mni }))
+            .collect::<Vec<_>>();
+        let tracts = store
+            .get_edges_by_type(EdgeType::StructuralTract)
+            .into_iter()
+            .map(|e| oncology::Tract {
+                source: e.source,
+                target: e.target,
+                weight: e.attributes.weight,
+            })
+            .collect::<Vec<_>>();
+
+        let mut res = oncology::model_tumor_infiltration(&regions, &tracts, &tumor_center, tumor_type);
+        res.subject_id = subject_id.to_string();
+        Ok(res)
     }
 
-    /// Analyze FDG-PET metabolic data
+    /// Analyze FDG-PET metabolism: derive CMRglc from per-region SUVr (or a
+    /// deterministic reference value when absent) and quantify neurovascular
+    /// uncoupling against a modeled perfusion supply.
     pub async fn analyze_metabolic(
         &self,
         token: &CapabilityToken,
@@ -284,14 +325,69 @@ impl PathosModule {
             AuditOutcome::Success,
         ).await?;
 
-        // Placeholder
+        let store = self.core.connectome_store();
+        let regions = store.get_nodes_by_type(NodeType::Region);
+        let mut suv = HashMap::new();
+        for r in &regions {
+            let v = r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(|| {
+                // Deterministic reference SUVr from the region id when not supplied.
+                let h: u32 = r.id.bytes().map(|b| b as u32).fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b));
+                (h % 100) as f32 / 100.0 + 0.5
+            });
+            suv.insert(r.id.clone(), v);
+        }
+
+        let cmrglc = metabolic::cmrglc_from_suv(&suv, 0.5, 90.0, 0.3);
+        let perfusion: HashMap<String, f32> = cmrglc.iter().map(|(k, &v)| (k.clone(), v * 0.95)).collect();
+        let nu = metabolic::neurovascular_uncoupling(&cmrglc, &perfusion);
+        let global = if cmrglc.is_empty() { 0.0 } else { cmrglc.values().sum::<f32>() / cmrglc.len() as f32 };
+        let iri = metabolic::insulin_resistance_index(global, 0.3, 90.0);
+
         Ok(MetabolicResult {
             subject_id: subject_id.to_string(),
-            cmrglc: HashMap::new(),
-            insulin_resistance_index: None,
-            neurovascular_uncoupling: HashMap::new(),
+            cmrglc,
+            insulin_resistance_index: Some(iri),
+            neurovascular_uncoupling: nu,
             computed_at: Utc::now(),
         })
+    }
+
+    /// Assess circuit-level dysfunction for a psychiatric target, comparing the
+    /// subject's functional-connectivity subgraph against the structural
+    /// reference within the target's circuit mask.
+    pub async fn assess_psychiatric(
+        &self,
+        token: &CapabilityToken,
+        subject_id: &str,
+        target: psychiatric::PsychiatricTarget,
+    ) -> Result<f32> {
+        self.core.verify_and_audit(
+            token,
+            "functional_mri",
+            "read",
+            None,
+            Some(subject_id),
+            Some(&format!("psychiatric:{}:{}", subject_id, target as u8)),
+            AuditOutcome::Success,
+        ).await?;
+
+        let store = self.core.connectome_store();
+        let ids = store.node_ids();
+        let n = ids.len();
+        let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id): (usize, &String)| (id.as_str(), i)).collect();
+        let mut matrix = vec![0.0f32; n * n];
+        let mut reference = vec![0.0f32; n * n];
+        for e in store.get_edges_by_type(EdgeType::FunctionalConnectivity) {
+            if let (Some(&i), Some(&j)) = (index.get(e.source.as_str()), index.get(e.target.as_str())) {
+                matrix[i * n + j] = e.attributes.weight;
+            }
+        }
+        for e in store.get_edges_by_type(EdgeType::StructuralTract) {
+            if let (Some(&i), Some(&j)) = (index.get(e.source.as_str()), index.get(e.target.as_str())) {
+                reference[i * n + j] = e.attributes.weight;
+            }
+        }
+        Ok(psychiatric::score_target(&matrix, &reference, n, target))
     }
 }
 

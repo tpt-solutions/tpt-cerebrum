@@ -10,8 +10,14 @@ description = "Federated audit-ledger reconciliation for tpt-cerebrum"
 [dependencies]
 anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+zeroize = { workspace = true }
+blake3 = { workspace = true }
+ed25519-dalek = { workspace = true }
+bincode = { workspace = true }
+rand = { workspace = true }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
 
 [dev-dependencies]

@@ -9,6 +9,8 @@
 //! The `reconcile_events` sled-free variant operates on plain `&[AuditEvent]` vectors
 //! so the same logic is unit-testable without any on-disk ledger.
 
+pub mod weight;
+
 use std::collections::HashMap;
 
 use anyhow::Result;

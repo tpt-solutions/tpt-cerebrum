@@ -7637,6 +7637,8 @@ dependencies = [
  "axum-test",
  "base64 0.21.7",
  "chrono",
+ "nalgebra",
+ "postcard",
  "proptest",
  "serde",
  "serde_json",
@@ -7653,6 +7655,7 @@ dependencies = [
  "tpt-cerebrum-federation",
  "tpt-cerebrum-nexus",
  "tpt-cerebrum-soma",
+ "tpt-cerebrum-stream",
  "tpt-cerebrum-tsdb",
  "tpt-cerebrum-volumetric",
  "tracing",
@@ -7862,6 +7865,7 @@ dependencies = [
  "tokio",
  "tpt-cerebrum-connectome-store",
  "tpt-cerebrum-dicom",
+ "tpt-cerebrum-pathos",
  "tpt-cerebrum-stream",
  "tpt-cerebrum-tsdb",
 ]
@@ -7871,11 +7875,17 @@ name = "tpt-cerebrum-federation"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bincode",
+ "blake3",
+ "ed25519-dalek",
+ "rand 0.8.7",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 1.0.69",
  "tpt-cerebrum-audit",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

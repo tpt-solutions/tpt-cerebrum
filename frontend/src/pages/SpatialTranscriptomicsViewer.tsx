@@ -1,5 +1,16 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import {
+  ScatterChart,
+  Scatter,
+  XAxis,
+  YAxis,
+  ZAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
+import { SpatialScatter, type SpatialSpot } from '@/components/SpatialScatter';
 
 export function SpatialTranscriptomicsViewer() {
   const [viewMode, setViewMode] = useState<'tissue' | 'umap' | 'genes'>('tissue');
@@ -8,6 +19,40 @@ export function SpatialTranscriptomicsViewer() {
 
   const mockGenes = ['GAD1', 'SLC17A7', 'AQP4', 'MOG', 'PDGFRA', 'CLDN5', 'THY1', 'SNAP25'];
   const mockClusters = ['Excitatory L2/3', 'Excitatory L4', 'Excitatory L5/6', 'Inhibitory', 'Astrocytes', 'Oligodendrocytes', 'OPCs', 'Endothelial', 'Microglia'];
+
+  // Deterministic 3D spatial spots (tissue coordinates) with per-gene expression
+  // so the 3D viewer and the UMAP embedding are stable per gene/cluster selection.
+  const spots: SpatialSpot[] = useMemo(() => {
+    const seed = mockGenes.indexOf(selectedGene);
+    const s = seed < 0 ? 1 : seed + 1;
+    return Array.from({ length: 400 }, (_, i) => {
+      const x = (Math.sin(i * 12.9898 + s) * 43758.5453) % 1;
+      const y = (Math.sin(i * 78.233 + s * 2.0) * 12543.123) % 1;
+      const z = (Math.sin(i * 39.425 + s * 3.0) * 9871.77) % 1;
+      const nx = (x - Math.floor(x)) * 4 - 2;
+      const ny = (y - Math.floor(y)) * 3 - 1.5;
+      const nz = (z - Math.floor(z)) * 3 - 1.5;
+      const expr = 0.5 + 0.5 * Math.sin(i * 0.3 + s) * Math.cos(i * 0.11 + s);
+      return { pos: [nx, ny, nz] as [number, number, number], expr };
+    });
+  }, [selectedGene]);
+
+  // Deterministic UMAP embedding: one cluster cloud per cell type, colored.
+  const umap = useMemo(() => {
+    const seed = selectedCluster ? mockClusters.indexOf(selectedCluster) : -1;
+    return mockClusters.flatMap((cluster, ci) => {
+      const cx = (ci % 3) * 4 - 4;
+      const cy = Math.floor(ci / 3) * 4 - 4;
+      return Array.from({ length: 60 }, (_, i) => {
+        const s = seed < 0 ? ci + 1 : seed + 1;
+        const rx = (Math.sin(i * 1.7 + s) * 43758.5453) % 1;
+        const ry = (Math.sin(i * 2.3 + s) * 12543.123) % 1;
+        const jx = (rx - Math.floor(rx) - 0.5) * 2.2;
+        const jy = (ry - Math.floor(ry) - 0.5) * 2.2;
+        return { x: cx + jx, y: cy + jy, cluster, clusterIdx: ci };
+      });
+    });
+  }, [selectedCluster]);
 
   return (
     <div className="space-y-6">
@@ -85,26 +130,31 @@ export function SpatialTranscriptomicsViewer() {
         <CardContent className="p-0">
           <div className="relative h-[500px] bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden">
             {viewMode === 'tissue' && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center text-gray-500 dark:text-gray-400">
-                  <svg className="w-16 h-16 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                  </svg>
-                  <p className="text-lg">Tissue View</p>
-                  <p className="text-sm mt-1">H&E / tissue image with spot overlay</p>
-                  {selectedGene && <p className="text-xs mt-2 text-primary-600 dark:text-primary-400">Gene: {selectedGene}</p>}
-                </div>
-              </div>
+              <SpatialScatter spots={spots} />
             )}
             {viewMode === 'umap' && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center text-gray-500 dark:text-gray-400">
-                  <svg className="w-16 h-16 mx-auto mb-4 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                  </svg>
-                  <p className="text-lg">UMAP Embedding</p>
-                  <p className="text-sm mt-1">Cell clusters colored by type</p>
-                </div>
+              <div className="h-full w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ScatterChart>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                    <XAxis type="number" dataKey="x" stroke="#9ca3af" name="UMAP 1" tick={{ fontSize: 10 }} />
+                    <YAxis type="number" dataKey="y" stroke="#9ca3af" name="UMAP 2" tick={{ fontSize: 10 }} />
+                    <ZAxis range={[40, 40]} />
+                    <Tooltip cursor={{ strokeDasharray: '3 3' }} />
+                    <Scatter
+                      data={umap}
+                      fill="#0ea5e9"
+                      fillOpacity={0.7}
+                      shape={(p: { cx?: number; cy?: number }) =>
+                        p.cx !== undefined && p.cy !== undefined ? (
+                          <circle cx={p.cx} cy={p.cy} r={3} fill={`hsl(${(p as { clusterIdx?: number }).clusterIdx ?? 0 * 40}, 70%, 50%)`} />
+                        ) : (
+                          <></>
+                        )
+                      }
+                    />
+                  </ScatterChart>
+                </ResponsiveContainer>
               </div>
             )}
             {viewMode === 'genes' && (

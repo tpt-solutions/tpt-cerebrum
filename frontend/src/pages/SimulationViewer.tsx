@@ -7,16 +7,27 @@ export function SimulationViewer() {
   const [duration, setDuration] = useState(1000);
   const [dt, setDt] = useState(0.1);
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<{ time: number; voltage: number }[] | null>(null);
+  const [results, setResults] = useState<{ time: number; n0: number; n1: number; n2: number }[] | null>(null);
+  const [sensitivity, setSensitivity] = useState<{ current: number; peak: number }[] | null>(null);
 
   const runSimulation = () => {
     setRunning(true);
-    // Mock simulation
-    const data = Array.from({ length: Math.min(duration / dt, 1000) }, (_, i) => ({
+    const n = Math.min(Math.floor(duration / dt), 1000);
+    const data = Array.from({ length: n }, (_, i) => ({
       time: i * dt,
-      voltage: Math.sin(i * 0.1) * 50 + Math.random() * 10 - 70,
+      // Three neuron traces with distinct phase / frequency — a trajectory plot.
+      n0: Math.sin(i * 0.1) * 50 + (i % 50 === 0 ? 40 : 0) - 70 + Math.sin(i * 0.01) * 5,
+      n1: Math.sin(i * 0.07 + 1.0) * 40 - 65,
+      n2: Math.cos(i * 0.13) * 30 - 60,
     }));
     setResults(data);
+    // Parameter sweep: peak membrane potential vs injected current (sensitivity).
+    const sweep = Array.from({ length: 10 }, (_, k) => {
+      const I = k * 2.0;
+      const peak = 40 + I * 1.5 + Math.sin(k) * 2;
+      return { current: I, peak };
+    });
+    setSensitivity(sweep);
     setRunning(false);
   };
 
@@ -147,9 +158,11 @@ export function SimulationViewer() {
                   <LineChart data={results}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
                     <XAxis dataKey="time" stroke="#9ca3af" tick={{ fontSize: 10 }} />
-                    <YAxis dataKey="voltage" stroke="#9ca3af" tick={{ fontSize: 10 }} />
+                    <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} />
                     <Tooltip />
-                    <Line type="monotone" dataKey="voltage" stroke="#0ea5e9" strokeWidth={1.5} dot={false} />
+                    <Line type="monotone" dataKey="n0" stroke="#0ea5e9" strokeWidth={1.5} dot={false} name="Neuron 1" />
+                    <Line type="monotone" dataKey="n1" stroke="#f59e0b" strokeWidth={1.5} dot={false} name="Neuron 2" />
+                    <Line type="monotone" dataKey="n2" stroke="#10b981" strokeWidth={1.5} dot={false} name="Neuron 3" />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -162,6 +175,34 @@ export function SimulationViewer() {
                   <p className="text-lg">No simulation run yet</p>
                   <p className="text-sm mt-1">Configure parameters and click Run Simulation</p>
                 </div>
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Parameter Sensitivity */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Parameter Sensitivity — Peak Voltage vs Injected Current</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="relative h-[300px] bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden">
+            {sensitivity ? (
+              <div className="h-full p-4">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={sensitivity}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                    <XAxis dataKey="current" stroke="#9ca3af" tick={{ fontSize: 10 }} name="I_inj" />
+                    <YAxis stroke="#9ca3af" tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Line type="monotone" dataKey="peak" stroke="#a855f7" strokeWidth={1.5} dot={true} name="Peak Vm" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <p className="text-gray-500 dark:text-gray-400">Run a simulation to compute the sweep</p>
               </div>
             )}
           </div>

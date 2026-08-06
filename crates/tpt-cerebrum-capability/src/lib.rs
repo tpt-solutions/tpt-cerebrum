@@ -661,6 +661,24 @@ impl CapabilityVerifier {
         token.verify(self.root_key.verifying_key())
     }
 
+    /// Issue a new root capability token (delegates to a `CapabilityService`
+    /// built from the held root key pair).
+    pub fn issue_token(
+        &self,
+        subject: String,
+        resource_class: DataClass,
+        action: Action,
+        cohort_scope: Option<String>,
+        dataset_scope: Option<String>,
+        ttl: Option<Duration>,
+    ) -> Result<CapabilityToken> {
+        let svc = CapabilityService::new(
+            (*self.root_key).clone(),
+            ttl.unwrap_or(Duration::from_secs(3600)),
+        );
+        svc.issue_token(subject, resource_class, action, cohort_scope, dataset_scope, ttl)
+    }
+
     /// Attenuate a token to a narrower resource class / action / scope
     pub fn attenuate(
         &self,

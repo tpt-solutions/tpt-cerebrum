@@ -160,6 +160,60 @@ frontend:
             pathType: Prefix
     tls: []
 
+# Phase 1 edge-stream host ingestion + Phase 3 offline simulation batch.
+# Both reuse this chart for on-prem / partner-site federation deploys (Phase 4).
+ingest:
+  enabled: true           # Core ingest path — on by default for the full stack
+  replicas: 1
+  image: tpt-cerebrum-stream:latest
+  imagePullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 50Gi
+    storageClass: ""
+  env:
+    TSDB_ADDR: "tsdb:50052"
+    CONNECTOME_STORE_ADDR: "connectome-store:50051"
+    MINIO_ENDPOINT: "minio:9000"
+    MINIO_ACCESS_KEY: "minioadmin"
+    MINIO_SECRET_KEY: "minioadmin"
+    MINIO_BUCKET: "tpt-cerebrum"
+    RUST_LOG: info
+  service:
+    port: 8084
+    type: ClusterIP
+
+simulation:
+  enabled: false          # Phase 3 sim stack — enable for offline batch runs / federation
+  image: tpt-cerebrum-simulacrum:latest
+  imagePullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  env:
+    CONNECTOME_STORE_ADDR: "connectome-store:50051"
+    TSDB_ADDR: "tsdb:50052"
+    MINIO_ENDPOINT: "minio:9000"
+    MINIO_ACCESS_KEY: "minioadmin"
+    MINIO_SECRET_KEY: "minioadmin"
+    MINIO_BUCKET: "tpt-cerebrum"
+    RUST_LOG: info
+
 # Phase 2 (cytos) — Scanpy pipeline executor + ingestion worker.
 # Mirrors the `scanpy` and `cytos-ingest` services in docker-compose.yml (profile: phase2).
 cytosIngest:

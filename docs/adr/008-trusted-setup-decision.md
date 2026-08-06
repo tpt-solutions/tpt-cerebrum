@@ -172,3 +172,39 @@ windows) would be required to change it.
 - `crates/tpt-cerebrum-zk/src/lib.rs` — Groth16/BN254 implementation + `SimulationAggregateCircuit`
 - `crates/tpt-cerebrum-zk/examples/bench_scale.rs` — realistic-scale benchmark harness (graph + simulation)
 - TODO.md Phase 3 ZK track item: "evaluate proof types for simulation-derived aggregate outputs"
+
+## Phase 4 addendum — pathos / cross-domain outputs (TODO Phase 4 ZK item)
+
+**Question.** With the Phase 1 connectivity-metric circuit and the Phase 3
+`SimulationAggregateCircuit` shipped as offline/asynchronous, research-grade capabilities,
+should the track graduate further to cover **cross-domain / pathos-derived outputs** (e.g. a
+proteopathy-diffusion concentration vector, a tumor-infiltration probability map, or a
+cross-scale query aggregate) as inline, capability-scoped verified exports?
+
+**Assessment.** The same per-constraint proving cost measured for `SimulationAggregateCircuit`
+(~62 ms at 1000 samples, multi-second at 30 000) applies to any private-vector aggregate
+circuit. Every pathos output above is, structurally, *a private vector over which we want to
+prove one or two moments or a threshold membership* — exactly the shape `SimulationAggregateCircuit`
+already handles. So the math *generalizes* trivially; what does not change is the proving
+time. A tau-diffusion burden vector over the Schaefer-1000 parcels (1000 values) proves in
+~the same 62 ms window and is therefore viable **only offline**; a voxel-resolution
+tumor-infiltration map (10^5-10^6 values) is squarely in the multi-second / research-stage
+regime.
+
+**Verdict.** The ZK track does **not** graduate into an inline, production verified-export
+path for pathos or any other cross-domain output. Nothing in Phase 4 changes the Phase 1/3
+conclusion: ZK stays an offline, asynchronous, research-grade capability, non-blocking per
+ADR 003.
+
+**Shipped vs. remains.**
+- *Shipped (research-grade, offline):* connectivity-metric circuit (Phase 1);
+  `SimulationAggregateCircuit` with two-moment (sum + L2 energy) statement (Phase 3).
+- *Feasible but remains research-stage:* pathos-derived aggregate proofs (proteopathy
+  burden, tumor-infiltration map, cross-scale query aggregate) — reuse `SimulationAggregateCircuit`
+  over the relevant private vector; same cost envelope.
+- *Not pursued:* full-rate (30 kS/s) inline proofs, voxel-resolution proofs — blocked by
+  prover throughput; would require a faster prover, a vector-commitment optimization, or
+  restricting to short windows, as noted in the Phase 1/3 verdicts.
+
+The standard `pathos` / `symbiosis` query paths are unaffected; ZK is strictly additive and
+optional.

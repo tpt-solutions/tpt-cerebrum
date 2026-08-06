@@ -42,9 +42,11 @@ pub fn graph_diffusion(adj: &CsMat<f32>, cfg: &DiffusionConfig) -> DiffusionOutp
     // Row-normalised transition matrix P[i][j] = weight(i->j) / sum(weights(i)),
     // scaled by connectivity_weight. Pathological protein flows j -> i.
     let mut p = vec![vec![0.0f32; n]; n];
-    for (i, j, &w) in adj.triplet_iter() {
-        if w > 0.0 {
-            p[j][i] += w; // accumulate incoming weight at destination i
+    for (i, row) in adj.outer_iterator().enumerate() {
+        for (j, &w) in row.iter() {
+            if w > 0.0 {
+                p[j][i] += w; // accumulate incoming weight at destination i
+            }
         }
     }
     for i in 0..n {
