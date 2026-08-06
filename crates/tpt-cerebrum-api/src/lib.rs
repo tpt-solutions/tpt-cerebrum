@@ -1405,7 +1405,7 @@ struct RegisterChannelRequest {
     montage: Option<String>,
     location: Option<[f32; 3]>,
     channel_type: ChannelType,
-    custom: std::collections::HashMap<String, String>,
+    custom: ahash::AHashMap<String, String>,
 }
 
 impl From<RegisterChannelRequest> for ChannelMetadata {
@@ -2216,7 +2216,7 @@ struct ChannelMetadataResponse {
     montage: Option<String>,
     location: Option<[f32; 3]>,
     channel_type: ChannelType,
-    custom: std::collections::HashMap<String, String>,
+    custom: ahash::AHashMap<String, String>,
 }
 
 impl From<ChannelMetadata> for ChannelMetadataResponse {

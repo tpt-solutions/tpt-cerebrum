@@ -708,25 +708,28 @@ impl TimeSeriesDb {
         end_time: DateTime<Utc>,
         use_aggregates: bool,
     ) -> Result<QueryResult> {
-        let index = self.chunk_index.read();
+        // Resolve the chunks that overlap the query window. Scope the read
+        // guard so it is dropped *before* any `.await` below — `parking_lot`'s
+        // `RwLockReadGuard` is not `Send`, so holding it across an await would
+        // make this future `!Send` (which axum handlers require).
+        let relevant_chunks: Vec<ChunkMetadata> = {
+            let index = self.chunk_index.read();
+            let session_chunks = index.by_subject_session
+                .get(subject_id)
+                .and_then(|s| s.get(session_id))
+                .ok_or_else(|| TsdbError::ChunkNotFound(format!("No data for {}/{}", subject_id, session_id)))?;
 
-        let session_chunks = index.by_subject_session
-            .get(subject_id)
-            .and_then(|s| s.get(session_id))
-            .ok_or_else(|| TsdbError::ChunkNotFound(format!("No data for {}/{}", subject_id, session_id)))?;
-
-        // Find overlapping chunks
-        let mut relevant_chunks = Vec::new();
-        for chunk_meta in session_chunks {
-            if chunk_meta.end_time >= start_time && chunk_meta.start_time <= end_time {
-                // Check if any requested channels are in this chunk
-                let has_channel = channel_ids.is_empty() ||
-                    channel_ids.iter().any(|c| chunk_meta.channel_ids.contains(c));
-                if has_channel {
-                    relevant_chunks.push(chunk_meta.clone());
-                }
-            }
-        }
+            session_chunks
+                .iter()
+                .filter(|chunk_meta| {
+                    chunk_meta.end_time >= start_time
+                        && chunk_meta.start_time <= end_time
+                        && (channel_ids.is_empty()
+                            || channel_ids.iter().any(|c| chunk_meta.channel_ids.contains(c)))
+                })
+                .cloned()
+                .collect()
+        };
 
         if relevant_chunks.is_empty() {
             return Ok(QueryResult::empty());
@@ -828,8 +831,11 @@ impl TimeSeriesDb {
     /// Load existing chunks from disk
     async fn load_chunks(&self) -> Result<()> {
         let mut entries = tokio::fs::read_dir(&self.config.data_dir).await?;
-        let mut index = self.chunk_index.write();
 
+        // First pass: read + parse every chunk file. No lock is held across the
+        // `.await`s here so the future stays `Send` (the index guards from
+        // `parking_lot` are not `Send`).
+        let mut loaded: Vec<ChunkMetadata> = Vec::new();
         while let Some(entry) = entries.next_entry().await? {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("chunk") {
@@ -849,14 +855,21 @@ impl TimeSeriesDb {
                     checksum: chunk.checksum,
                 };
 
-                index.by_subject_session
-                    .entry(chunk.subject_id.clone())
-                    .or_default()
-                    .entry(chunk.session_id.clone())
-                    .or_default()
-                    .push(metadata.clone());
-                index.by_id.insert(chunk.chunk_id, metadata);
+                loaded.push(metadata);
             }
+        }
+
+        // Second pass: populate the index under a short-lived guard (no await
+        // held while the guard is alive).
+        let mut index = self.chunk_index.write();
+        for metadata in loaded {
+            index.by_subject_session
+                .entry(metadata.subject_id.clone())
+                .or_default()
+                .entry(metadata.session_id.clone())
+                .or_default()
+                .push(metadata.clone());
+            index.by_id.insert(metadata.chunk_id.clone(), metadata);
         }
 
         info!("Loaded {} chunks", index.by_id.len());
