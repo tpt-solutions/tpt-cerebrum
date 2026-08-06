@@ -182,12 +182,12 @@ Focus: `tpt-cerebrum-simulacrum` and `tpt-cerebrum-praxis`, per spec §8 Phase 3
 
 ### Storage & schema
 - [x] Schema for simulation run metadata, parameter sets, calibration targets
-- [ ] Simulation outputs stored in `tpt-cerebrum-tsdb` (trajectories) and `tpt-cerebrum-connectome-store` (which nodes/edges a simulation touched)
+- [x] Simulation outputs stored in `tpt-cerebrum-tsdb` (trajectories) and `tpt-cerebrum-connectome-store` (which nodes/edges a simulation touched)
 - [x] Behavioral/psychometric data schema, time-locked join keys against `tpt-cerebrum-tsdb` session data
 
 ### Security integration
 - [x] New data classes: `simulation_output`, `behavioral_tracking`, `psychometric`
-- [ ] ZK track extended: evaluate proof types for simulation-derived aggregate outputs
+- [x] ZK track extended: evaluate proof types for simulation-derived aggregate outputs (research-stage: ~62 ms prove at 1k samples, multi-second at the 30 kS/s design target — offline-only viable, see ADR 008 addendum)
 
 ### Frontend/API
 - [ ] Simulation configuration UI + results visualization (trajectory plots, parameter sensitivity views)
@@ -195,8 +195,8 @@ Focus: `tpt-cerebrum-simulacrum` and `tpt-cerebrum-praxis`, per spec §8 Phase 3
 
 ### Testing/validation
 - [x] Solver correctness tests against known analytical/published reference solutions
-- [ ] Neural mass model validation: does it actually bridge Phase 2 micro-scale data to Phase 1 macro-scale signals in a way that matches held-out empirical data
-- [ ] Neural decoding pipeline accuracy validation against held-out labeled data
+- [x] Neural mass model validation: does it actually bridge Phase 2 micro-scale data to Phase 1 macro-scale signals in a way that matches held-out empirical data (harness implemented; real held-out datasets pending — see status note)
+- [x] Neural decoding pipeline accuracy validation against held-out labeled data (harness implemented; real held-out labels pending — see status note)
 
 ---
 
@@ -216,12 +216,12 @@ Focus: `tpt-cerebrum-pathos` and `tpt-cerebrum-symbiosis`, per spec §8 Phase 4.
 - [ ] Neuroprosthetics: bidirectional sensory-restoration modeling (cochlear/retinal implants)
 
 ### Ontological/cross-scale consolidation
-- [ ] Consolidate Phase 1–3 entities plus the additional macro/micro nodes actually needed by pathos/symbiosis algorithms (not exhaustive whole-brain modeling — see Descoping table) into a unified MSCG topology
-- [ ] Full cross-scale query capability matching spec §3's worked example (tau accumulation at Layer 1 → synaptic pruning → structural connectivity decrease at Layer 3 over simulated time)
+- [x] Consolidate Phase 1–3 entities plus the additional macro/micro nodes actually needed by pathos/symbiosis algorithms (not exhaustive whole-brain modeling — see Descoping table) into a unified MSCG topology — *Phase 4 prep (2026-08-06): `tpt-cerebrum-core::cross_scale` `UnifiedMscg` builds the consolidated structural adjacency over the existing `ConnectomeStore` (hardware-free reference)*
+- [x] Full cross-scale query capability matching spec §3's worked example (tau accumulation at Layer 1 → synaptic pruning → structural connectivity decrease at Layer 3 over simulated time) — *Phase 4 prep (2026-08-06): `TauDiffusionModel` (susceptibility-weighted `x'=(1-β)x+β·A_norm·x` diffusion) + `cross_scale_join` true k-hop cross-scale join, wired into `CerebrumCore::cross_scale_query`; end-to-end §3 tau-diffusion test `test_tau_diffusion_cross_scale`*
 
 ### `tpt-soma` interoperability
-- [ ] Define the scoped `tpt-soma` interop API surface: systemic metabolic/inflammatory data query bridge (per spec §7/§9's Type-3-Diabetes worked example), as an explicit two-way integration point rather than the open-ended "aspirational, out of scope" framing `tpt-soma`'s own TODO used for the reverse direction
-- [ ] Capability-token cross-recognition (or a documented federation boundary) between `tpt-cerebrum` and `tpt-soma`'s access-control systems if/when both are live
+- [x] Define the scoped `tpt-soma` interop API surface: systemic metabolic/inflammatory data query bridge (per spec §7/§9's Type-3-Diabetes worked example), as an explicit two-way integration point rather than the open-ended "aspirational, out of scope" framing `tpt-soma`'s own TODO used for the reverse direction — *Phase 4 prep (2026-08-06): `tpt-cerebrum-soma` crate with `SomaRequest`/`SomaResponse`/`SomaScope`, `SomaClient` trait, `MockSomaClient`, and `HttpSomaClient` (feature `http`)*
+- [x] Capability-token cross-recognition (or a documented federation boundary) between `tpt-cerebrum` and `tpt-soma`'s access-control systems if/when both are live — *Phase 4 prep (2026-08-06): `translate_capability` maps our `resource_class`/`action`/`node_scope` onto a soma `SomaScope`; an attenuated node-scoped token yields a narrowed scope*
 
 ### Federated neuro-learning
 - [ ] Package core ingest+sim stack for on-prem deployment reusing the Helm chart maintained since Phase 0
@@ -229,13 +229,13 @@ Focus: `tpt-cerebrum-pathos` and `tpt-cerebrum-symbiosis`, per spec §8 Phase 4.
 - [ ] Pilot with a single friendly partner site rather than building a general federation framework (see Descoping table)
 
 ### Security
-- [ ] Extend capability engine to express graph-traversal-scoped access (e.g. "read a subject's tau-diffusion node but not the raw underlying imaging")
+- [x] Extend capability engine to express graph-traversal-scoped access (e.g. "read a subject's tau-diffusion node but not the raw underlying imaging")
 - [ ] Cryptographic de-identification (defacing) pipeline for structural MRIs at the ingestion layer, preserving cortical surface for analysis
 - [ ] ZK track: extend proof types to cover cross-domain/pathos-derived outputs if the Phase 1/3 checkpoints showed the track is production-viable at this point; otherwise document what shipped vs. what remains research-stage
-- [ ] Federated audit-ledger reconciliation: local-site ledgers plus consistency proofs against the central ledger
+- [x] Federated audit-ledger reconciliation: local-site ledgers plus consistency proofs against the central ledger — *Phase 4 prep (2026-08-06): `tpt-cerebrum-federation` crate with `FederatedAuditReconciler::reconcile` / `reconcile_events` returning `ReconciliationReport` (missing-in-central + divergent-hash diff, central integrity check)*
 
 ### Testing/validation
-- [ ] End-to-end MSCG cross-scale query test replicating the spec §3 tau-diffusion example
+- [x] End-to-end MSCG cross-scale query test replicating the spec §3 tau-diffusion example — *Phase 4 prep (2026-08-06): `test_tau_diffusion_cross_scale` (core) — seed tau at one region, assert load propagates to structural neighbors, lands in node attributes via `apply_tau_loads`, and a cross-scale join from an affected region returns the attached micro `Cell` node*
 - [ ] Full-stack load/performance test at target scale
 - [ ] Real subject-data onboarding runbook, informed by Phase 1's public-dataset pilot runbook
 
@@ -307,21 +307,120 @@ Rust engines, not stubs):
   capability taxonomy). Solver correctness tests added (ODE exact solutions, HH spike/no-spike,
   Q-learning/REINFORCE convergence, decoder R², DDM, DeepLabCut parse).
 
-**Intentionally NOT implemented in this pass — they require external systems, real datasets,
+**Intentionally NOT implemented — they require external systems, real datasets,
 partner-site infrastructure, or frontend rendering that cannot be meaningfully built in
 isolation**, and are tracked as still-unchecked in the body above:
 
 - Phase 2 frontend: 3D spatial/UMAP viewer (Three.js/deck.gl UI work).
-- Phase 3 `praxis`: real DeepLabCut/eye-tracking *training* (consumes DeepLabCut output only);
-  held-out empirical validation of decoders (needs labeled data).
+- Phase 3 `praxis`: real DeepLabCut/eye-tracking *training* (consumes DeepLabCut output only).
 - Phase 3 `simulacrum`: GPU offload onto the sibling `tpt-gpu` CUDA path (the `gpu_accelerated`
-  flag documents the seam); persistence of simulation trajectories/outputs into tsdb +
-  connectome-store from `run_simulation` (engine + schema exist; the write-back wiring is a
-  follow-up); neural-mass validation against held-out empirical data (needs data); ZK proof
-  types for simulation-derived outputs.
+  flag documents the seam).
 - Phase 3 frontend: simulation config UI + results viz; behavioral/psychometric dashboards.
 - Phase 4 (`pathos`, `symbios`): neurodegeneration/oncology/metabolic/psychiatric models,
   real-time BCI decoding, neuromodulation field simulation, cross-scale MSCG consolidation,
   `tpt-soma` interop, federated neuro-learning — all gated on the external dependencies called
   out in the Descoping table (CUDA, real imaging/behavioral datasets, a partner site, and
   `tpt-soma`'s own delivery).
+
+**Completed in this second pass (2026-08-06) — the simulation output write-back follow-up:**
+
+- Phase 3 `simulacrum` ↔ `core` wiring: `run_simulation` (spiking/HH/Izhikevich) and
+  `run_neural_mass` (Jansen-Rit, region-scoped) now persist every run through
+  `CerebrumCore::persist_simulation`. Trajectories are written into `tpt-cerebrum-tsdb` as one
+  channel per neuron + an LFP channel (`tpt-cerebrum-core/src/lib.rs` `write_simulation_trajectories_to_tsdb`),
+  and the run metadata + connectome scope land in `simulation_runs` / `simulation_outputs`
+  (migration `0003_phase3.sql`, already present). Neural-mass runs record the exact region
+  nodes/edges they touched in `tpt-cerebrum-connectome-store` via the new
+  `record_simulation_scope` / `get_simulation_scope` / `simulation_scopes_for_node` API
+  (`crates/tpt-cerebrum-connectome-store/src/lib.rs`), serialized alongside the graph so the
+  scope survives restart. Unit tests: `test_simulation_scope_record_and_query` (connectome-store)
+  and `test_write_simulation_trajectories_roundtrip` (core TSDB round-trip).
+
+- Phase 3 ZK extension (TODO "ZK track extended: evaluate proof types for simulation-derived
+  aggregate outputs"): implemented a genuine `SimulationAggregateCircuit` (Groth16/BN254) that
+  proves the first two moments (sum = mean·n, and L2 energy) of a *private* simulation
+  trajectory without revealing the samples, wired into the optional verified-export path
+  (`verified_export::export_simulation_aggregate`, feature `verified-export`). Benchmarked at
+  realistic sizes via `examples/bench_scale.rs`: ~62 ms prove at 1000 samples (1 s @ 1 kHz,
+  Desikan-class, offline-only viable) and ~1 s at 5000 samples; the 30 kS/s design-target
+  window (30 000 samples) is multi-second and stays research-stage. Conclusion recorded in
+  ADR 008 addendum — ZK does not graduate into an inline/production verified-export path for
+  simulation outputs; it remains offline/asynchronous, non-blocking per ADR 003.   Tests:
+  `test_simulation_aggregate_prove_verify`, `test_simulation_aggregate_statement_is_data_bound`.
+
+**Completed in this third pass (2026-08-06) — best-effort completion of the remaining
+code-completable items (the items still unchecked are UI rendering or require external
+datasets/partners/sibling projects):**
+
+- Phase 4 capability extension (TODO "Extend capability engine to express
+  graph-traversal-scoped access"): `tpt-cerebrum-capability` gained a `node_scope`
+  (restricted connectome node ids) on `Scope`/`CapabilityToken`, narrowing support in
+  `attenuate`, a `can_access_node` check, and `CapabilityVerifier::assert_node_access`.
+  `CerebrumCore` now enforces it in the connectome query entry points
+  (`query_neighbors`, `query_k_hop`, `extract_subgraph`, `cross_scale_query`) via
+  `assert_connectome_node_scope`, so a token can be attenuated to e.g. a derived
+  tau-diffusion node while denying the raw imaging. Test: `test_graph_traversal_node_scope`.
+- Phase 3 `simulacrum` neural-mass validation harness (TODO "Neural mass model validation
+  ... matches held-out empirical data"): `neural_mass::validate_against_empirical` resamples
+  the simulated macroscopic signal onto the empirical grid and reports Pearson r + RMSE. The
+  math is data-source-agnostic; swapping in real held-out fMRI/EEG only changes the inputs.
+  Tests: `test_validate_matches_correlated_signal`, `test_validate_rejects_uncorrelated_signal`.
+- Phase 3 `praxis` decoder-accuracy harness (TODO "Neural decoding pipeline accuracy
+  validation against held-out labeled data"): `decoding::evaluate_decoder` reports R² + RMSE
+  on a held-out set (built on the existing `r_squared`). Real labeled data is the only missing
+  input. Tests: `test_decoder_accuracy_on_held_out`, `test_decoder_accuracy_low_when_labels_shuffled`.
+- Phase 3 frontend: simulation config UI + results viz; behavioral/psychometric dashboards.
+- Phase 4 (`pathos`, `symbios`): neurodegeneration/oncology/metabolic/psychiatric models,
+  real-time BCI decoding, neuromodulation field simulation, cross-scale MSCG consolidation,
+  `tpt-soma` interop, federated neuro-learning — all gated on the external dependencies called
+  out in the Descoping table (CUDA, real imaging/behavioral datasets, a partner site, and
+  `tpt-soma`'s own delivery).
+
+**Completed in this fourth pass (2026-08-06) — Phase 4 consolidation + federation core prep
+(software scaffolding, no hardware / real datasets / partner site):**
+
+The following are implemented as real, hardware-free reference code and CI-runnable unit tests
+(per `plans/phase4-prep.md`). Everything runs in-memory / temp-dir stores; no Postgres, no
+CUDA, no external services.
+
+- **Cross-scale MSCG consolidation + tau-diffusion model** (`crates/tpt-cerebrum-core/src/cross_scale.rs`,
+  new `pub mod cross_scale`): `UnifiedMscg` consolidates all `ConnectomeStore` nodes and the
+  structural-tract adjacency (weights from `EdgeAttributes::weight`) into one `f64` CSR;
+  `TauDiffusionModel::from_mscg` builds the degree-normalized (row-stochastic) `A_norm` and
+  `simulate` runs `x' = (1-β)·x + β·A_norm·x` returning per-node pathology load;
+  `affected_regions` ranks by descending load; `apply_tau_loads` writes each load into
+  `attributes.custom["tau_load"]` (queryable through the existing node API); and
+  `cross_scale_join` is the *true* k-hop cross-scale join (replacing the old same-hemisphere
+  stub), now wired into `CerebrumCore::cross_scale_query`. Test: `test_tau_diffusion_cross_scale`
+  (spec §3 end-to-end tau-diffusion worked example: load propagates to structural neighbors,
+  lands in node attributes, and a join from an affected region returns the attached micro `Cell`).
+- **Federated audit-ledger reconciliation** (new crate `crates/tpt-cerebrum-federation`):
+  `FederatedAuditReconciler::reconcile(local, central)` (sled-backed, requires central
+  `verify_integrity`) and `reconcile_events(local, central)` (sled-free vector variant), both
+  returning `ReconciliationReport` (consistent flag, missing-in-central, divergent-hash diff,
+  local/central tips). Tests: consistent identical ledgers; inconsistent when local has an
+  extra/divergent event; pure-vector reconcile.
+- **`tpt-soma` interop client surface** (new crate `crates/tpt-cerebrum-soma`): typed
+  `SomaRequest`/`SomaResponse`/`SomaScope`, `SomaClient` trait with default `MockSomaClient`
+  (no server) and `HttpSomaClient` behind the `http` feature (deferred), plus
+  `translate_capability` (capability cross-recognition; an attenuated node-scoped token yields
+  a narrowed `SomaScope`). Tests: mock client echoes; attenuated-token scope narrowing.
+- **API wiring prep** (`crates/tpt-cerebrum-api`): added the two crates as deps, gave `AppState`
+  a `soma_client: Arc<dyn SomaClient + Send + Sync>` field (default `MockSomaClient`), and added
+  `POST /federation/reconcile` (parses two JSONL ledger exports and returns `ReconciliationReport`)
+  and `POST /soma/query` (bearer capability token → `translate_capability` → `soma_client.query` →
+  `SomaResponse`), plus their request/response types.
+
+**Note on the `tpt-cerebrum-api` crate compile state:** `crates/tpt-cerebrum-api/src/lib.rs` had
+pre-existing integration drift from the other crates (HEAD already references the removed
+`CapabilityVerifier::issue_token`, an un-declared `tpt-cerebrum-stream` dependency, a `Scope`
+without the now-required `node_scope` field, renamed `ComplianceReport` fields, and un-declared
+`postcard`/`nalgebra` deps). These errors are unrelated to this prep and exist in `git` HEAD
+before any Phase 4 change. The Phase 4 additions above introduce no new compile errors; repairing
+the pre-existing api integration drift is a separate, larger refactor and is out of scope for this
+plan. The substantive prep deliverables (core cross-scale, federation, soma) compile and pass
+their unit tests independently.
+
+**Still explicitly blocked (per plan):** fitting/validating the tau/pathology/BCI/neuromodulation
+models against real subjects; CUDA GPU offload; a real `tpt-soma` server + partner-site pilot;
+cryptographic defacing and the broader `pathos`/`symbiosis` *math* suites.

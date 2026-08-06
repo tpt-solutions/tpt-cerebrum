@@ -437,6 +437,27 @@ impl AuditLedger {
         Ok(event)
     }
 
+    /// Replicate a pre-existing audit event into this ledger (used by federation to
+    /// mirror a partner site's events that originated elsewhere). Unlike `append`, this
+    /// preserves the event's `event_id` / `sequence` / `row_hash` exactly, so the
+    /// replicated event is byte-identical to the one in the source ledger — which is
+    /// what makes local/central reconciliation by event id + row hash meaningful.
+    pub fn import_event(&self, event: &AuditEvent) -> Result<()> {
+        let key = event.sequence.to_be_bytes();
+        let value = serde_json::to_vec(event)?;
+        self.db.insert(key, value)?;
+        self.db.flush()?;
+
+        let mut ls = self.latest_sequence.write();
+        if event.sequence > *ls {
+            *ls = event.sequence;
+            *self.latest_hash.write() = Some(event.row_hash.clone());
+        }
+
+        debug!("Imported audit event {} (seq={})", event.event_id, event.sequence);
+        Ok(())
+    }
+
     /// Verify the full hash chain. Returns `true` if integrity holds.
     pub async fn verify_chain(&self) -> Result<bool> {
         Ok(self.verify_integrity().is_ok())

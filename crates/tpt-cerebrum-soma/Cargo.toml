@@ -1,0 +1,32 @@
+[package]
+name = "tpt-cerebrum-soma"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "tpt-soma interop client surface for tpt-cerebrum (Phase 4 federation prep)"
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
+async-trait = { workspace = true }
+
+# HTTP client for a real soma server. Off by default (the `MockSomaClient` is the
+# default, hardware/partner-site-free path); enable with `--features http`.
+reqwest = { version = "0.11", features = ["json"], optional = true }
+tokio = { workspace = true, optional = true }
+
+[features]
+default = []
+http = ["reqwest", "tokio"]
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "tpt-cerebrum-federation"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "Federated audit-ledger reconciliation for tpt-cerebrum"
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -37,6 +37,8 @@ use tpt_cerebrum_cytos::{CytosModule, ScRnaSeqData, SpatialTranscriptomicsData, 
 use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricMetadata, VolumetricFormat};
 use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, QueryResult, ChannelType};
 use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, GraphMetrics as StoreGraphMetrics, Subgraph};
+use tpt_cerebrum_federation::{FederatedAuditReconciler, ReconciliationReport};
+use tpt_cerebrum_soma::{MockSomaClient, SomaClient, SomaCrossScaleQuery, SomaRequest, SomaResponse};
 
 /// API configuration
 #[derive(Debug, Clone)]
@@ -70,6 +72,38 @@ pub struct AppState {
     pub connectome_store: Arc<ConnectomeStore>,
     pub capability_verifier: Arc<CapabilityVerifier>,
     pub audit_ledger: Arc<AuditLedger>,
+    /// `tpt-soma` interop client. Defaults to [`MockSomaClient`] (no server); swap for
+    /// `HttpSomaClient` once a real `tpt-soma` partner server exists.
+    pub soma_client: Arc<dyn SomaClient + Send + Sync>,
+}
+
+impl AppState {
+    /// Construct an `AppState` with the default (mock) `tpt-soma` client.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        core: Arc<CerebrumCore>,
+        nexus: Arc<NexusModule>,
+        chronos: Arc<ChronosModule>,
+        cytos: Arc<CytosModule>,
+        volumetric: Arc<VolumetricStore>,
+        tsdb: Arc<TimeSeriesDb>,
+        connectome_store: Arc<ConnectomeStore>,
+        capability_verifier: Arc<CapabilityVerifier>,
+        audit_ledger: Arc<AuditLedger>,
+    ) -> Self {
+        Self {
+            core,
+            nexus,
+            chronos,
+            cytos,
+            volumetric,
+            tsdb,
+            connectome_store,
+            capability_verifier,
+            audit_ledger,
+            soma_client: Arc::new(MockSomaClient::default()),
+        }
+    }
 }
 
 /// Create the API router
@@ -141,6 +175,10 @@ pub fn create_router(state: AppState) -> Router {
         // Capability
         .route("/capability/verify", post(verify_capability))
         .route("/capability/attenuate", post(attenuate_token))
+        // Federation (Phase 4 prep): audit-ledger reconciliation
+        .route("/federation/reconcile", post(reconcile_federation))
+        // tpt-soma interop (Phase 4 prep)
+        .route("/soma/query", post(soma_query))
         // Metrics
         .route("/metrics", get(prometheus_metrics))
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
@@ -1051,6 +1089,70 @@ async fn attenuate_token(
 }
 
 // ========================================================================
+// Federation endpoints (Phase 4 prep)
+// ========================================================================
+
+async fn reconcile_federation(
+    State(_state): State<AppState>,
+    Json(payload): Json<FederationReconcileRequest>,
+) -> Result<Json<ReconciliationReport>, ApiError> {
+    // Parse the two JSONL exports into event vectors, then run the sled-free
+    // reconciliation (the same logic `FederatedAuditReconciler::reconcile` uses
+    // against on-disk ledgers). Each line is an `AuditEvent` (the format
+    // `AuditLedger` exports via `export_jsonl`).
+    let local = parse_jsonl_ledger(&payload.local_ledger_jsonl)
+        .map_err(|e| ApiError::BadRequest(format!("invalid local ledger JSONL: {e}")))?;
+    let central = parse_jsonl_ledger(&payload.central_ledger_jsonl)
+        .map_err(|e| ApiError::BadRequest(format!("invalid central ledger JSONL: {e}")))?;
+
+    let report = FederatedAuditReconciler::reconcile_events(&local, &central);
+    Ok(Json(report))
+}
+
+/// Parse a JSONL string (one `AuditEvent` per line) into a vector of events.
+fn parse_jsonl_ledger(jsonl: &str) -> std::result::Result<Vec<AuditEvent>, serde_json::Error> {
+    let mut events = Vec::new();
+    for line in jsonl.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        events.push(serde_json::from_str::<AuditEvent>(trimmed)?);
+    }
+    Ok(events)
+}
+
+// ========================================================================
+// tpt-soma interop endpoints (Phase 4 prep)
+// ========================================================================
+
+async fn soma_query(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<SomaQueryRequest>,
+) -> Result<Json<SomaResponse>, ApiError> {
+    // Capability token as bearer credential (same scheme as the rest of the API).
+    let token_str = headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "));
+    let token = match token_str {
+        Some(s) => CapabilityToken::from_base64(s)?,
+        None => return Err(ApiError::Unauthorized),
+    };
+
+    let req = SomaRequest {
+        subject: payload.subject,
+        session: payload.session,
+        cross_scale_query: payload.cross_scale_query,
+        simulation: payload.simulation,
+    };
+
+    let resp = state.soma_client.query(&token, req).await?;
+    Ok(Json(resp))
+}
+
+// ========================================================================
 // Metrics endpoint
 // ========================================================================
 
@@ -1423,6 +1525,24 @@ struct AttenuateTokenRequest {
 #[derive(Debug, Serialize)]
 struct AttenuateTokenResponse {
     token: String,
+}
+
+// Federation (Phase 4 prep) request types
+#[derive(Debug, Deserialize)]
+struct FederationReconcileRequest {
+    /// JSONL export of the local (partner-site) audit ledger.
+    local_ledger_jsonl: String,
+    /// JSONL export of the central audit ledger.
+    central_ledger_jsonl: String,
+}
+
+// tpt-soma interop (Phase 4 prep) request types
+#[derive(Debug, Deserialize)]
+struct SomaQueryRequest {
+    subject: String,
+    session: Option<String>,
+    cross_scale_query: Option<SomaCrossScaleQuery>,
+    simulation: Option<std::collections::HashMap<String, f64>>,
 }
 
 // Response types
@@ -2248,6 +2368,8 @@ pub enum ApiError {
     Capability(#[from] tpt_cerebrum_capability::CapabilityError),
     #[error("Audit error: {0}")]
     Audit(#[from] tpt_cerebrum_audit::AuditError),
+    #[error("Soma interop error: {0}")]
+    Soma(#[from] anyhow::Error),
 }
 
 impl IntoResponse for ApiError {
@@ -2262,6 +2384,7 @@ impl IntoResponse for ApiError {
             ApiError::Serialization(e) => (StatusCode::BAD_REQUEST, e.to_string().as_str()),
             ApiError::Capability(e) => (StatusCode::FORBIDDEN, e.to_string().as_str()),
             ApiError::Audit(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string().as_str()),
+            ApiError::Soma(e) => (StatusCode::BAD_GATEWAY, e.to_string().as_str()),
         };
 
         let body = Json(serde_json::json!({

@@ -22,9 +22,16 @@ use tokio::sync::Semaphore;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, GraphMetrics, Subgraph};
-use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, QueryResult, TsdbConfig, CompressionType};
-use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricMetadata, VolumetricFormat, VolumetricConfig};
+use tpt_cerebrum_connectome_store::{
+    ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics, NodeType, Subgraph,
+};
+pub mod cross_scale;
+use tpt_cerebrum_tsdb::{
+    ChannelMetadata, ChannelType, CompressionType, QueryResult, TimeSeriesDb, TsdbConfig,
+};
+use tpt_cerebrum_volumetric::{
+    VolumetricConfig, VolumetricFormat, VolumetricMetadata, VolumetricStore,
+};
 
 // Re-exported façade: every domain crate (`nexus`, `chronos`, `cytos`, ...)
 // depends on `tpt-cerebrum-core` for the security primitives rather than
@@ -35,6 +42,19 @@ pub use tpt_cerebrum_audit::{
 pub use tpt_cerebrum_capability::{
     Action, CapabilityToken, CapabilityVerifier, ResourceClass, Scope,
 };
+
+/// Receipt returned by [`CerebrumCore::persist_simulation`].
+#[derive(Debug, Clone)]
+pub struct SimulationPersistReceipt {
+    pub run_id: String,
+    /// TSDB pointer (subject/session/channel namespace) for the per-neuron
+    /// voltage trajectories.
+    pub trajectory_key: String,
+    /// TSDB pointer for the macro-scale LFP/EEG proxy.
+    pub lfp_key: String,
+    /// Connectome-store pointer identifying the graph the run was built on.
+    pub connectome_ref: String,
+}
 
 /// Errors for core data access operations
 #[derive(Error, Debug)]
@@ -247,8 +267,10 @@ impl CerebrumCore {
         if token.effective_resource_class().as_str() != resource_class {
             return Err(CoreError::Unauthorized(format!(
                 "Token resource class {} doesn't match requested {}",
-                token.effective_resource_class().as_str(), resource_class
-            )).into());
+                token.effective_resource_class().as_str(),
+                resource_class
+            ))
+            .into());
         }
 
         // Check action is allowed
@@ -256,8 +278,10 @@ impl CerebrumCore {
         let action_enum = Action::from_str(action);
         if !token_action_allows(&token_action, &action_enum) {
             return Err(CoreError::Unauthorized(format!(
-                "Token action {:?} doesn't allow {:?}", token_action, action_enum
-            )).into());
+                "Token action {:?} doesn't allow {:?}",
+                token_action, action_enum
+            ))
+            .into());
         }
 
         // Check scope
@@ -300,7 +324,8 @@ impl CerebrumCore {
         token: &CapabilityToken,
         subject: Subject,
     ) -> Result<Subject> {
-        self.verify_and_audit(token, "subject", "write", None, None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(token, "subject", "write", None, None, None, AuditOutcome::Success)
+            .await?;
 
         let mut tx = self.pg_pool.begin().await?;
         let subject = sqlx::query_as::<_, Subject>(
@@ -328,8 +353,21 @@ impl CerebrumCore {
     }
 
     /// Get a subject by ID
-    pub async fn get_subject(&self, token: &CapabilityToken, subject_id: &str) -> Result<Option<Subject>> {
-        self.verify_and_audit(token, "subject", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+    pub async fn get_subject(
+        &self,
+        token: &CapabilityToken,
+        subject_id: &str,
+    ) -> Result<Option<Subject>> {
+        self.verify_and_audit(
+            token,
+            "subject",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         // Check cache first
         if let Some(subject) = self.subject_cache.get(subject_id) {
@@ -358,7 +396,16 @@ impl CerebrumCore {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Subject>> {
-        self.verify_and_audit(token, "subject", "read", cohort_id, None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "subject",
+            "read",
+            cohort_id,
+            None,
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let subjects = if let Some(cohort) = cohort_id {
             sqlx::query_as::<_, Subject>(
@@ -399,7 +446,16 @@ impl CerebrumCore {
         token: &CapabilityToken,
         session: Session,
     ) -> Result<Session> {
-        self.verify_and_audit(token, "session", "write", None, Some(&session.subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "session",
+            "write",
+            None,
+            Some(&session.subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let mut tx = self.pg_pool.begin().await?;
         let session = sqlx::query_as::<_, Session>(
@@ -426,8 +482,13 @@ impl CerebrumCore {
     }
 
     /// Get a session by ID
-    pub async fn get_session(&self, token: &CapabilityToken, session_id: &str) -> Result<Option<Session>> {
-        self.verify_and_audit(token, "session", "read", None, None, None, AuditOutcome::Success).await?;
+    pub async fn get_session(
+        &self,
+        token: &CapabilityToken,
+        session_id: &str,
+    ) -> Result<Option<Session>> {
+        self.verify_and_audit(token, "session", "read", None, None, None, AuditOutcome::Success)
+            .await?;
 
         if let Some(session) = self.session_cache.get(session_id) {
             return Ok(Some(session.clone()));
@@ -455,7 +516,16 @@ impl CerebrumCore {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Session>> {
-        self.verify_and_audit(token, "session", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "session",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let sessions = sqlx::query_as::<_, Session>(
             "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE subject_id = $1 ORDER BY start_time DESC LIMIT $2 OFFSET $3",
@@ -474,12 +544,9 @@ impl CerebrumCore {
     // ========================================================================
 
     /// Create a new cohort
-    pub async fn create_cohort(
-        &self,
-        token: &CapabilityToken,
-        cohort: Cohort,
-    ) -> Result<Cohort> {
-        self.verify_and_audit(token, "cohort", "write", None, None, None, AuditOutcome::Success).await?;
+    pub async fn create_cohort(&self, token: &CapabilityToken, cohort: Cohort) -> Result<Cohort> {
+        self.verify_and_audit(token, "cohort", "write", None, None, None, AuditOutcome::Success)
+            .await?;
 
         let mut tx = self.pg_pool.begin().await?;
         let cohort = sqlx::query_as::<_, Cohort>(
@@ -510,7 +577,16 @@ impl CerebrumCore {
         subject_id: &str,
         added_by: &str,
     ) -> Result<CohortMembership> {
-        self.verify_and_audit(token, "cohort", "write", Some(cohort_id), Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "cohort",
+            "write",
+            Some(cohort_id),
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let membership = sqlx::query_as::<_, CohortMembership>(
             r#"
@@ -535,7 +611,16 @@ impl CerebrumCore {
         token: &CapabilityToken,
         cohort_id: &str,
     ) -> Result<Vec<Subject>> {
-        self.verify_and_audit(token, "cohort", "read", Some(cohort_id), None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "cohort",
+            "read",
+            Some(cohort_id),
+            None,
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let subjects = sqlx::query_as::<_, Subject>(
             r#"
@@ -563,7 +648,16 @@ impl CerebrumCore {
         token: &CapabilityToken,
         class: DataClassRegistry,
     ) -> Result<DataClassRegistry> {
-        self.verify_and_audit(token, "data_class_registry", "write", None, None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "data_class_registry",
+            "write",
+            None,
+            None,
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let class = sqlx::query_as::<_, DataClassRegistry>(
             r#"
@@ -584,8 +678,20 @@ impl CerebrumCore {
     }
 
     /// List data classes
-    pub async fn list_data_classes(&self, token: &CapabilityToken) -> Result<Vec<DataClassRegistry>> {
-        self.verify_and_audit(token, "data_class_registry", "read", None, None, None, AuditOutcome::Success).await?;
+    pub async fn list_data_classes(
+        &self,
+        token: &CapabilityToken,
+    ) -> Result<Vec<DataClassRegistry>> {
+        self.verify_and_audit(
+            token,
+            "data_class_registry",
+            "read",
+            None,
+            None,
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let classes = sqlx::query_as::<_, DataClassRegistry>(
             "SELECT class_name, description, requires_irb, retention_days, created_at FROM data_class_registry ORDER BY class_name",
@@ -606,7 +712,16 @@ impl CerebrumCore {
         token: &CapabilityToken,
         subject_id: &str,
     ) -> Result<GraphMetrics> {
-        self.verify_and_audit(token, "structural_mri", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "structural_mri",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let metrics = self.config.connectome_store.compute_metrics()?;
         Ok(metrics)
@@ -619,7 +734,16 @@ impl CerebrumCore {
         subject_id: &str,
         session_id: &str,
     ) -> Result<GraphMetrics> {
-        self.verify_and_audit(token, "functional_mri", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "functional_mri",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         // In practice, would load session-specific functional connectivity
         let metrics = self.config.connectome_store.compute_metrics()?;
@@ -633,7 +757,17 @@ impl CerebrumCore {
         node_id: &str,
         edge_type: Option<EdgeType>,
     ) -> Result<Vec<(ConnectomeNode, ConnectomeEdge)>> {
-        self.verify_and_audit(token, "connectome", "query", None, None, Some(node_id), AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "connectome",
+            "query",
+            None,
+            None,
+            Some(node_id),
+            AuditOutcome::Success,
+        )
+        .await?;
+        self.assert_connectome_node_scope(token, node_id)?;
 
         let neighbors = self.config.connectome_store.get_neighbors(node_id, edge_type)?;
         Ok(neighbors)
@@ -647,9 +781,20 @@ impl CerebrumCore {
         k: usize,
         edge_type: Option<EdgeType>,
     ) -> Result<Vec<ConnectomeNode>> {
-        self.verify_and_audit(token, "connectome", "query", None, None, Some(node_id), AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "connectome",
+            "query",
+            None,
+            None,
+            Some(node_id),
+            AuditOutcome::Success,
+        )
+        .await?;
+        self.assert_connectome_node_scope(token, node_id)?;
 
-        let neighborhood = self.config.connectome_store.k_hop_neighborhood(node_id, k, edge_type)?;
+        let neighborhood =
+            self.config.connectome_store.k_hop_neighborhood(node_id, k, edge_type)?;
         Ok(neighborhood)
     }
 
@@ -659,10 +804,43 @@ impl CerebrumCore {
         token: &CapabilityToken,
         node_ids: &[String],
     ) -> Result<Subgraph> {
-        self.verify_and_audit(token, "connectome", "query", None, None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "connectome",
+            "query",
+            None,
+            None,
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
+
+        // Phase 4 graph-traversal scoping: if the token carries a node scope, every
+        // requested node must be inside it (e.g. a derived tau-diffusion node but not
+        // the raw imaging it was computed from).
+        for n in node_ids {
+            self.assert_connectome_node_scope(token, n)?;
+        }
 
         let subgraph = self.config.connectome_store.extract_subgraph(node_ids)?;
         Ok(subgraph)
+    }
+
+    /// Enforce a token's graph-traversal (`node_scope`) restriction for a single
+    /// connectome node. Tokens without a node scope are unrestricted at the node
+    /// level (subject/cohort scoping still applies via `verify_and_audit`).
+    pub fn assert_connectome_node_scope(
+        &self,
+        token: &CapabilityToken,
+        node_id: &str,
+    ) -> Result<()> {
+        if !token.can_access_node(node_id) {
+            return Err(CoreError::Unauthorized(format!(
+                "node '{node_id}' is outside the token's graph-traversal scope"
+            ))
+            .into());
+        }
+        Ok(())
     }
 
     // ========================================================================
@@ -675,7 +853,8 @@ impl CerebrumCore {
         token: &CapabilityToken,
         metadata: ChannelMetadata,
     ) -> Result<()> {
-        self.verify_and_audit(token, "eeg_raw", "write", None, None, None, AuditOutcome::Success).await?;
+        self.verify_and_audit(token, "eeg_raw", "write", None, None, None, AuditOutcome::Success)
+            .await?;
         self.tsdb.register_channel(metadata)
     }
 
@@ -689,7 +868,16 @@ impl CerebrumCore {
         timestamps: &[i64],
         values: &[f32],
     ) -> Result<()> {
-        self.verify_and_audit(token, "eeg_raw", "write", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "eeg_raw",
+            "write",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let session = self.tsdb.start_write(subject_id.to_string(), session_id.to_string())?;
         session.write(channel_id, timestamps, values)?;
@@ -706,9 +894,21 @@ impl CerebrumCore {
         start_time: DateTime<Utc>,
         end_time: DateTime<Utc>,
     ) -> Result<QueryResult> {
-        self.verify_and_audit(token, "eeg_raw", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "eeg_raw",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
-        let result = self.tsdb.query(subject_id, session_id, channel_ids, start_time, end_time, false).await?;
+        let result = self
+            .tsdb
+            .query(subject_id, session_id, channel_ids, start_time, end_time, false)
+            .await?;
         Ok(result)
     }
 
@@ -723,9 +923,21 @@ impl CerebrumCore {
         end_time: DateTime<Utc>,
         window_ms: u64,
     ) -> Result<QueryResult> {
-        self.verify_and_audit(token, "eeg_raw", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "eeg_raw",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
-        let result = self.tsdb.query_aggregate(subject_id, session_id, channel_ids, start_time, end_time, window_ms).await?;
+        let result = self
+            .tsdb
+            .query_aggregate(subject_id, session_id, channel_ids, start_time, end_time, window_ms)
+            .await?;
         Ok(result)
     }
 
@@ -743,9 +955,19 @@ impl CerebrumCore {
         modality: &str,
         file_path: &Path,
     ) -> Result<VolumetricMetadata> {
-        self.verify_and_audit(token, "structural_mri", "write", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "structural_mri",
+            "write",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
-        let metadata = self.volumetric.upload(subject_id, session_id, format, modality, file_path).await?;
+        let metadata =
+            self.volumetric.upload(subject_id, session_id, format, modality, file_path).await?;
         Ok(metadata)
     }
 
@@ -756,10 +978,21 @@ impl CerebrumCore {
         object_id: &str,
         dest_path: &Path,
     ) -> Result<()> {
-        let metadata = self.volumetric.get_metadata(object_id)
+        let metadata = self
+            .volumetric
+            .get_metadata(object_id)
             .ok_or_else(|| CoreError::NotFound(object_id.to_string()))?;
 
-        self.verify_and_audit(token, "structural_mri", "read", None, Some(&metadata.subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "structural_mri",
+            "read",
+            None,
+            Some(&metadata.subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         self.volumetric.download(object_id, dest_path).await
     }
@@ -770,10 +1003,21 @@ impl CerebrumCore {
         token: &CapabilityToken,
         object_id: &str,
     ) -> Result<String> {
-        let metadata = self.volumetric.get_metadata(object_id)
+        let metadata = self
+            .volumetric
+            .get_metadata(object_id)
             .ok_or_else(|| CoreError::NotFound(object_id.to_string()))?;
 
-        self.verify_and_audit(token, "structural_mri", "write", None, Some(&metadata.subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "structural_mri",
+            "write",
+            None,
+            Some(&metadata.subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let zarr_id = self.volumetric.convert_to_zarr(object_id).await?;
         Ok(zarr_id)
@@ -788,13 +1032,155 @@ impl CerebrumCore {
         y_range: (usize, usize),
         z_range: (usize, usize),
     ) -> Result<Vec<f32>> {
-        let metadata = self.volumetric.get_metadata(object_id)
+        let metadata = self
+            .volumetric
+            .get_metadata(object_id)
             .ok_or_else(|| CoreError::NotFound(object_id.to_string()))?;
 
-        self.verify_and_audit(token, "structural_mri", "read", None, Some(&metadata.subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "structural_mri",
+            "read",
+            None,
+            Some(&metadata.subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let data = self.volumetric.read_subvolume(object_id, x_range, y_range, z_range).await?;
         Ok(data)
+    }
+
+    // ========================================================================
+    // Simulation output persistence (Phase 3 write-back)
+    // ========================================================================
+
+    /// Write simulation trajectories into the TSDB and record the run metadata
+    /// (and its connectome scope) relationally.
+    ///
+    /// This is the Phase 3 follow-up wiring: `tpt-cerebrum-simulacrum`'s
+    /// `run_simulation` / `run_neural_mass` produce in-memory `SimulationResult`s;
+    /// this method lands them durably so the trajectories are queryable through
+    /// the same time-series path as raw electrophysiology, and the exact
+    /// connectome nodes/edges a run touched are recorded in the connectome-store.
+    ///
+    /// # Security
+    ///
+    /// Must only be called from within an already capability-audited simulation
+    /// action (the caller in `simulacrum` has already written a `simulation_output`
+    /// audit record). It does not re-audit, to avoid a second ledger row for the
+    /// same logical operation.
+    pub async fn persist_simulation(
+        &self,
+        subject_id: &str,
+        session_id: &str,
+        run_id: &str,
+        model_type: &str,
+        solver: &str,
+        gpu_accelerated: bool,
+        duration_ms: f32,
+        dt_ms: f32,
+        parameters: &HashMap<String, f32>,
+        computed_at: DateTime<Utc>,
+        neuron_voltage_traces: &[Vec<f32>], // [neuron][time]
+        lfp: Option<&[f32]>,
+        mean_output: Option<f64>,
+        touched_node_ids: &[String],
+    ) -> Result<SimulationPersistReceipt> {
+        let (trajectory_key, lfp_key) = self.write_simulation_trajectories(
+            subject_id,
+            session_id,
+            run_id,
+            dt_ms,
+            duration_ms,
+            computed_at,
+            neuron_voltage_traces,
+            lfp,
+        )?;
+
+        let connectome_ref = format!("connectome:{subject_id}");
+
+        let mut tx = self.pg_pool.begin().await?;
+        sqlx::query(
+            r#"
+            INSERT INTO simulation_runs
+                (run_id, subject_id, session_id, model_type, solver, gpu_accelerated,
+                 duration_ms, dt_ms, parameters, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            "#,
+        )
+        .bind(run_id)
+        .bind(subject_id)
+        .bind(session_id)
+        .bind(model_type)
+        .bind(solver)
+        .bind(gpu_accelerated)
+        .bind(duration_ms as f64)
+        .bind(dt_ms as f64)
+        .bind(serde_json::to_value(parameters).context("parameter serialization")?)
+        .bind(computed_at)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO simulation_outputs
+                (run_id, subject_id, session_id, connectome_ref, trajectory_key,
+                 lfp_key, mean_output, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "#,
+        )
+        .bind(run_id)
+        .bind(subject_id)
+        .bind(session_id)
+        .bind(&connectome_ref)
+        .bind(&trajectory_key)
+        .bind(&lfp_key)
+        .bind(mean_output)
+        .bind(Utc::now())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        // Connectome-store half: record which nodes/edges this run exercised.
+        self.config.connectome_store.record_simulation_scope(run_id, touched_node_ids)?;
+
+        Ok(SimulationPersistReceipt {
+            run_id: run_id.to_string(),
+            trajectory_key,
+            lfp_key,
+            connectome_ref,
+        })
+    }
+
+    /// Write per-neuron voltage trajectories and the LFP proxy into the TSDB.
+    ///
+    /// Returns the trajectory namespace pointer and the LFP channel pointer. This
+    /// is the TSDB-only half of simulation persistence and is isolated from the
+    /// relational write so it can be exercised without a PostgreSQL instance.
+    pub fn write_simulation_trajectories(
+        &self,
+        subject_id: &str,
+        session_id: &str,
+        run_id: &str,
+        dt_ms: f32,
+        duration_ms: f32,
+        computed_at: DateTime<Utc>,
+        neuron_voltage_traces: &[Vec<f32>],
+        lfp: Option<&[f32]>,
+    ) -> Result<(String, String)> {
+        write_simulation_trajectories_to_tsdb(
+            &self.tsdb,
+            subject_id,
+            session_id,
+            run_id,
+            dt_ms,
+            duration_ms,
+            computed_at,
+            neuron_voltage_traces,
+            lfp,
+        )
     }
 
     // ========================================================================
@@ -808,26 +1194,29 @@ impl CerebrumCore {
         region_id: &str,
         target_node_type: NodeType,
     ) -> Result<Vec<ConnectomeNode>> {
-        self.verify_and_audit(token, "connectome", "query", None, None, Some(region_id), AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "connectome",
+            "query",
+            None,
+            None,
+            Some(region_id),
+            AuditOutcome::Success,
+        )
+        .await?;
+        self.assert_connectome_node_scope(token, region_id)?;
 
-        // Get region node
-        let region = self.config.connectome_store.get_node(region_id)
-            .ok_or_else(|| CoreError::NotFound(region_id.to_string()))?;
-
-        // For now, return all nodes of target type in the same hemisphere
-        // Full implementation would use spatial coordinates and atlas mapping
-        let hemisphere = region.attributes.hemisphere.clone();
-        let nodes = self.config.connectome_store.get_nodes_by_type(target_node_type);
-
-        let filtered: Vec<_> = if let Some(hemi) = hemisphere {
-            nodes.into_iter()
-                .filter(|n| n.attributes.hemisphere == Some(hemi.clone()))
-                .collect()
-        } else {
-            nodes
-        };
-
-        Ok(filtered)
+        // True cross-scale join: return `target_node_type` nodes within k-hop of the
+        // region over the full connectome graph (structural + synapse + ... edges).
+        // This is the Phase 4 "consolidation core" live seam (replacing the old
+        // same-hemisphere stub) — see `crate::cross_scale::cross_scale_join`.
+        let joined = cross_scale::cross_scale_join(
+            &self.config.connectome_store,
+            region_id,
+            target_node_type,
+            1,
+        );
+        Ok(joined)
     }
 
     /// Get graph metrics for a subject
@@ -836,7 +1225,16 @@ impl CerebrumCore {
         token: &CapabilityToken,
         subject_id: &str,
     ) -> Result<GraphMetrics> {
-        self.verify_and_audit(token, "connectome", "read", None, Some(subject_id), None, AuditOutcome::Success).await?;
+        self.verify_and_audit(
+            token,
+            "connectome",
+            "read",
+            None,
+            Some(subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
         let metrics = self.config.connectome_store.compute_metrics()?;
         Ok(metrics)
@@ -851,15 +1249,97 @@ fn token_action_allows(token_action: &Action, requested: &Option<Action>) -> boo
     }
 }
 
+/// Write per-neuron voltage trajectories and the LFP proxy into a TSDB.
+///
+/// This is the storage-layer primitive behind [`CerebrumCore::persist_simulation`].
+/// It is a free function (taking `&TimeSeriesDb` rather than `&CerebrumCore`) so it
+/// can be unit-tested without spinning up the relational/audit stack. Trajectories
+/// are written as one TSDB channel per neuron plus a single LFP channel, with
+/// timestamps evenly spanning `[computed_at, computed_at + duration_ms]` and a
+/// sample rate derived from `dt_ms`.
+pub fn write_simulation_trajectories_to_tsdb(
+    tsdb: &TimeSeriesDb,
+    subject_id: &str,
+    session_id: &str,
+    run_id: &str,
+    dt_ms: f32,
+    duration_ms: f32,
+    computed_at: DateTime<Utc>,
+    neuron_voltage_traces: &[Vec<f32>],
+    lfp: Option<&[f32]>,
+) -> Result<(String, String)> {
+    let sample_rate = if dt_ms > 0.0 { 1000.0 / dt_ms as f64 } else { 1000.0 };
+
+    let session = tsdb.start_write(subject_id.to_string(), session_id.to_string())?;
+
+    let base_ns = computed_at.timestamp_nanos_opt().unwrap_or(0);
+    let duration_ns = (duration_ms * 1_000_000.0) as i64;
+
+    let mut trajectory_channel_ids = Vec::new();
+    for (j, trace) in neuron_voltage_traces.iter().enumerate() {
+        if trace.is_empty() {
+            continue;
+        }
+        let channel_id = format!("sim.{run_id}.v.{j}");
+        tsdb.register_channel(ChannelMetadata {
+            id: channel_id.clone(),
+            name: format!("Simulation {run_id} neuron {j}"),
+            unit: "mV".to_string(),
+            sample_rate,
+            channel_type: ChannelType::Custom,
+            ..Default::default()
+        })?;
+
+        let n = trace.len();
+        let dt_ns = if n > 1 { duration_ns / (n as i64 - 1) } else { 0 };
+        let timestamps: Vec<i64> = (0..n).map(|i| base_ns + i as i64 * dt_ns).collect();
+        session.write(&channel_id, &timestamps, trace)?;
+        trajectory_channel_ids.push(channel_id);
+    }
+
+    let lfp_key = if let Some(lfp) = lfp {
+        if !lfp.is_empty() {
+            let channel_id = format!("sim.{run_id}.lfp");
+            tsdb.register_channel(ChannelMetadata {
+                id: channel_id.clone(),
+                name: format!("Simulation {run_id} LFP proxy"),
+                unit: "mV".to_string(),
+                sample_rate,
+                channel_type: ChannelType::Lfp,
+                ..Default::default()
+            })?;
+            let n = lfp.len();
+            let dt_ns = if n > 1 { duration_ns / (n as i64 - 1) } else { 0 };
+            let timestamps: Vec<i64> = (0..n).map(|i| base_ns + i as i64 * dt_ns).collect();
+            session.write(&channel_id, &timestamps, lfp)?;
+            format!("tsdb://{subject_id}/{session_id}/{channel_id}")
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    session.commit()?;
+
+    let trajectory_key = if trajectory_channel_ids.is_empty() {
+        String::new()
+    } else {
+        format!("tsdb://{subject_id}/{session_id}/sim.{run_id}.v.*")
+    };
+
+    Ok((trajectory_key, lfp_key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
-    use tpt_cerebrum_capability::{RootKeyPair, CapabilityVerifier, ResourceClass, Action, Scope};
+    use tpt_cerebrum_audit::AuditConfig;
+    use tpt_cerebrum_capability::{Action, CapabilityVerifier, ResourceClass, RootKeyPair, Scope};
     use tpt_cerebrum_connectome_store::ConnectomeStore;
     use tpt_cerebrum_tsdb::TsdbConfig;
     use tpt_cerebrum_volumetric::VolumetricConfig;
-    use tpt_cerebrum_audit::AuditConfig;
 
     #[tokio::test]
     async fn test_core_creation() {
@@ -874,5 +1354,70 @@ mod tests {
             audit_config: AuditConfig::default(),
             capability_verifier: CapabilityVerifier::new(RootKeyPair::generate()),
         };
+    }
+
+    #[tokio::test]
+    async fn test_write_simulation_trajectories_roundtrip() {
+        use tpt_cerebrum_tsdb::TimeSeriesDb;
+
+        let dir = tempdir().unwrap();
+        let tsdb = TimeSeriesDb::new(TsdbConfig {
+            data_dir: dir.path().to_path_buf(),
+            chunk_duration_ms: 100,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        let computed_at = Utc::now();
+        // 2 neurons, 11 samples each (1.0 s @ 100 Hz), plus an LFP proxy of length 11.
+        let traces = vec![
+            (0..11).map(|i| (i as f32 * 0.1).sin()).collect::<Vec<f32>>(),
+            (0..11).map(|i| (i as f32 * 0.2).cos()).collect::<Vec<f32>>(),
+        ];
+        let lfp: Vec<f32> = (0..11).map(|i| i as f32 * 0.01).collect();
+
+        let (trajectory_key, lfp_key) = write_simulation_trajectories_to_tsdb(
+            &tsdb,
+            "subj1",
+            "sim.run1",
+            "run1",
+            10.0,   // dt_ms -> 100 Hz
+            1000.0, // duration_ms
+            computed_at,
+            &traces,
+            Some(&lfp),
+        )
+        .unwrap();
+
+        assert!(trajectory_key.contains("sim.run1.v.*"));
+        assert!(lfp_key.contains("sim.run1.lfp"));
+
+        // Round-trip: query both neuron channels and the LFP channel back.
+        let start = computed_at - chrono::Duration::seconds(5);
+        let end = computed_at + chrono::Duration::seconds(5);
+        let result = tsdb
+            .query(
+                "subj1",
+                "sim.run1",
+                &[
+                    "sim.run1.v.0".to_string(),
+                    "sim.run1.v.1".to_string(),
+                    "sim.run1.lfp".to_string(),
+                ],
+                start,
+                end,
+                false,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result.channel_count(), 3);
+        let (_, v0) = result.get_channel("sim.run1.v.0").unwrap();
+        assert_eq!(v0.len(), 11);
+        assert!((v0[3] - (0.3f32).sin()).abs() < 1e-3);
+        let (_, lfp_back) = result.get_channel("sim.run1.lfp").unwrap();
+        assert_eq!(lfp_back.len(), 11);
+        assert!((lfp_back[5] - 0.05).abs() < 1e-3);
     }
 }

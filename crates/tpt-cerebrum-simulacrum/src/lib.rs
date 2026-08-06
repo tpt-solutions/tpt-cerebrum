@@ -204,7 +204,7 @@ impl SimulacrumModule {
             }
         };
 
-        Ok(SimulationResult {
+        let result = SimulationResult {
             simulation_id: Uuid::new_v4().to_string(),
             config,
             spike_trains,
@@ -212,7 +212,35 @@ impl SimulacrumModule {
             lfp_proxy: lfp,
             metadata,
             computed_at: Utc::now(),
-        })
+        };
+
+        // Phase 3 write-back: land trajectories in TSDB and the run + connectome
+        // scope relationally so the simulation is queryable like any other signal.
+        // Spiking-network models are abstract (no connectome nodes), so the touched
+        // node set is empty here; neural-mass runs pass their region ids below.
+        let neuron_traces = voltage_to_neuron_traces(&result.voltage_traces);
+        let lfp_slice = result.lfp_proxy.as_ref().map(|a| a.to_vec());
+        let mean_output = mean_output_from_metadata(&result.metadata);
+        self.core
+            .persist_simulation(
+                subject_id,
+                &result.simulation_id,
+                &result.simulation_id,
+                model_type_str(result.config.model_type),
+                solver_type_str(result.config.solver),
+                result.config.gpu_accelerated,
+                result.config.duration_ms,
+                result.config.dt_ms,
+                &result.config.parameters,
+                result.computed_at,
+                &neuron_traces,
+                lfp_slice.as_deref(),
+                mean_output,
+                &[],
+            )
+            .await?;
+
+        Ok(result)
     }
 
     /// Fit model parameters to empirical data via the differentiable bridge.
@@ -283,7 +311,7 @@ impl SimulacrumModule {
         metadata.insert("mean_output".to_string(), format!("{:.4}", mean));
 
         let lfp_arr = Array1::from(trace.iter().map(|(_, v)| *v as f32).collect::<Vec<f32>>());
-        Ok(SimulationResult {
+        let result = SimulationResult {
             simulation_id: Uuid::new_v4().to_string(),
             config: self.default_config.clone(),
             spike_trains: None,
@@ -291,7 +319,32 @@ impl SimulacrumModule {
             lfp_proxy: Some(lfp_arr),
             metadata,
             computed_at: Utc::now(),
-        })
+        };
+
+        // Phase 3 write-back: a neural-mass run is built on the macro-scale
+        // connectome, so the touched region ids are recorded in the connectome-store.
+        let lfp_slice = result.lfp_proxy.as_ref().map(|a| a.to_vec());
+        let mean_output = mean_output_from_metadata(&result.metadata);
+        self.core
+            .persist_simulation(
+                subject_id,
+                &result.simulation_id,
+                &result.simulation_id,
+                "neural_mass",
+                solver_type_str(result.config.solver),
+                result.config.gpu_accelerated,
+                result.config.duration_ms,
+                result.config.dt_ms,
+                &result.config.parameters,
+                result.computed_at,
+                &[],
+                lfp_slice.as_deref(),
+                mean_output,
+                region_ids,
+            )
+            .await?;
+
+        Ok(result)
     }
 
     /// Train a predictive-coding layer and return the final reconstruction error.
@@ -358,6 +411,43 @@ fn flatten_traces(traces: &[Vec<(f64, f64)>]) -> (usize, usize, Vec<f32>) {
         }
     }
     (rows, cols, flat)
+}
+
+fn model_type_str(m: ModelType) -> &'static str {
+    match m {
+        ModelType::HodgkinHuxley => "hodgkin_huxley",
+        ModelType::Izhikevich => "izhikevich",
+        ModelType::AdEx => "adex",
+        ModelType::NeuralMass => "neural_mass",
+        ModelType::MeanField => "mean_field",
+        ModelType::PredictiveCoding => "predictive_coding",
+    }
+}
+
+fn solver_type_str(s: SolverType) -> &'static str {
+    match s {
+        SolverType::Euler => "euler",
+        SolverType::RungeKutta4 => "rk4",
+        SolverType::ExponentialEuler => "exp_euler",
+        SolverType::AdaptiveStep => "adaptive",
+    }
+}
+
+/// Convert a `[time][neuron]` voltage matrix into per-neuron `[neuron][time]` slices
+/// for TSDB write-back.
+fn voltage_to_neuron_traces(vt: &Option<Array2<f32>>) -> Vec<Vec<f32>> {
+    match vt {
+        Some(m) => {
+            let n = m.ncols();
+            (0..n).map(|j| m.column(j).to_vec()).collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+/// Re-key the `mean_output` metadata value into an `f64` for relational storage.
+fn mean_output_from_metadata(meta: &HashMap<String, String>) -> Option<f64> {
+    meta.get("mean_output").and_then(|s| s.parse::<f64>().ok())
 }
 
 #[cfg(test)]

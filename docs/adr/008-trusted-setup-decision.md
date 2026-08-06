@@ -134,8 +134,41 @@ rich-club circuits will be materially heavier (dense matrix arithmetic in R1CS).
 graduation decision for each real metric circuit is made when its own benchmark is
 recorded, per the ADR 003 checkpoint model.
 
+## Phase 3 addendum — simulation-derived aggregate outputs (TODO Phase 3 ZK item)
+
+The track was extended to prove properties of **simulation-derived time-series** (the
+macro-scale LFP/EEG proxy produced by `SimulacrumModule::run_simulation` /
+`run_neural_mass`), not just static connectome metrics. The new circuit
+(`SimulationAggregateCircuit`) proves, over a *private* trajectory `v` of length `n`, the
+first two moments: `Σ vᵢ = S` (so the mean is `S/n`) and `Σ vᵢ² = E` (L2 energy). Binding
+two moments makes the statement strictly stronger than a single-mean proof; the verifier
+learns only `(n, S, E)`, never the samples. It is wired into the optional verified-export
+path (`verified_export::export_simulation_aggregate`, feature `verified-export`).
+
+Recorded benchmark (release build, Groth16/BN254, same backend as above):
+
+| Signal window | Samples | Constraints | Setup (ms) | Prove avg (ms) | Verify |
+|---|---|---|---|---|---|
+| 1 s @ 1 kHz  | 1000  | 2000  | 82.7  | 61.5  | sub-second |
+| 5 s @ 1 kHz  | 5000  | 10000 | 1071.6 | 991.5 | sub-second |
+| 1 s @ 30 kHz (electrophysiology design target) | 30000 | 60000 | (run `BENCH_FULL=1`) | multi-second (extrapolated) | sub-second |
+
+**Evaluation.** The simulation-aggregate circuit carries ~2× the constraints of the
+edge-count circuit per element (sum + sum-of-squares), so it inherits the same
+per-constraint overhead measured above. At 1000 samples it lands in the Desikan-Killiany
+class (~62 ms) and is viable only as an **offline/asynchronous** verified export — identical
+to the Phase 1 connectivity-metric conclusion. At the electrophysiology design target
+(30 000 samples / 1 s @ 30 kS/s) proving is multi-second and scales with trajectory length,
+so full-rate / long-window simulation exports remain **research-stage**. The verdict is
+therefore consistent with the Phase 1 connectivity-metric decision: the ZK track does not
+graduate into an inline or production verified-export path for simulation outputs; it stays
+an offline, asynchronous, research-grade capability, and the standard `simulacrum` query
+path is unaffected (ZK was always non-blocking per ADR 003). The same three levers listed
+above (faster prover, vector-commitment circuit optimization, or restricting to short
+windows) would be required to change it.
+
 ## Related
 - ADR 003: Genuine ZK-SNARK track (non-blocking parallel R&D)
-- `crates/tpt-cerebrum-zk/src/lib.rs` — Groth16/BN254 implementation
-- `crates/tpt-cerebrum-zk/examples/bench_scale.rs` — realistic-scale benchmark harness
-- TODO.md Phase 0 ZK track items (benchmark + this decision)
+- `crates/tpt-cerebrum-zk/src/lib.rs` — Groth16/BN254 implementation + `SimulationAggregateCircuit`
+- `crates/tpt-cerebrum-zk/examples/bench_scale.rs` — realistic-scale benchmark harness (graph + simulation)
+- TODO.md Phase 3 ZK track item: "evaluate proof types for simulation-derived aggregate outputs"

@@ -29,6 +29,8 @@ tpt-cerebrum-cytos = { path = "../tpt-cerebrum-cytos" }
 tpt-cerebrum-volumetric = { path = "../tpt-cerebrum-volumetric" }
 tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
 tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
+tpt-cerebrum-federation = { path = "../tpt-cerebrum-federation" }
+tpt-cerebrum-soma = { path = "../tpt-cerebrum-soma" }
 
 [dev-dependencies]
 proptest = { workspace = true }

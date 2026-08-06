@@ -123,3 +123,101 @@ pub fn simulate_jansen_rit(
     let mean = sum / traj.len().max(1) as f64;
     (out, mean, traj.len())
 }
+
+/// Result of validating a simulated macroscopic signal against a held-out
+/// empirical recording (Phase 3 testing item: "does the neural-mass model
+/// actually bridge micro- to macro-scale in a way that matches held-out
+/// empirical data").
+#[derive(Debug, Clone)]
+pub struct NeuralMassValidation {
+    /// Pearson correlation between (resampled) simulated and empirical signals.
+    pub pearson_r: f64,
+    /// Root-mean-square error of the aligned signals.
+    pub rmse: f64,
+    /// Number of aligned samples compared.
+    pub n: usize,
+}
+
+/// Validate a simulated macroscopic signal against a held-out empirical recording.
+///
+/// The two signals are almost never on the same sampling grid (the simulation is
+/// sub-millisecond adaptive-step; empirical fMRI/EEG are seconds-to-kHz), so the
+/// `simulated` series is linearly resampled onto the `empirical` time base before
+/// comparison. This is the reusable harness: swap in real held-out data to obtain a
+/// genuine fit metric; the math is identical regardless of signal origin.
+pub fn validate_against_empirical(empirical: &[f64], simulated: &[f64]) -> NeuralMassValidation {
+    let n = empirical.len();
+    let m = simulated.len();
+
+    // Resample `simulated` (length m) onto `empirical` (length n) by linear interp.
+    let resampled: Vec<f64> = (0..n)
+        .map(|i| {
+            if m <= 1 {
+                return simulated.get(0).copied().unwrap_or(0.0);
+            }
+            let pos = if n == 1 {
+                0.0
+            } else {
+                i as f64 * (m - 1) as f64 / (n - 1) as f64
+            };
+            let lo = pos.floor() as usize;
+            let hi = (lo + 1).min(m - 1);
+            let frac = pos - lo as f64;
+            simulated[lo] * (1.0 - frac) + simulated[hi] * frac
+        })
+        .collect();
+
+    let emp_mean = empirical.iter().sum::<f64>() / n.max(1) as f64;
+    let sim_mean = resampled.iter().sum::<f64>() / n.max(1) as f64;
+
+    let mut cov = 0.0;
+    let mut var_e = 0.0;
+    let mut var_s = 0.0;
+    let mut sq_err = 0.0;
+    for i in 0..n {
+        let de = empirical[i] - emp_mean;
+        let ds = resampled[i] - sim_mean;
+        cov += de * ds;
+        var_e += de * de;
+        var_s += ds * ds;
+        let err = empirical[i] - resampled[i];
+        sq_err += err * err;
+    }
+    let denom = (var_e * var_s).sqrt();
+    let pearson_r = if denom > 0.0 { cov / denom } else { 0.0 };
+    let rmse = (sq_err / n.max(1) as f64).sqrt();
+
+    NeuralMassValidation { pearson_r, rmse, n }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_matches_correlated_signal() {
+        // Empirical signal: a sine wave; simulated is the same wave on a finer grid
+        // (different total sample count) plus small noise. They should correlate
+        // strongly and resample back into close agreement.
+        let empirical: Vec<f64> = (0..64).map(|i| (i as f64 * 0.3).sin()).collect();
+        let span = (63usize as f64) * 0.3;
+        let simulated: Vec<f64> = (0..200)
+            .map(|i| (i as f64 * span / 199.0).sin() + 0.01 * (i % 2) as f64)
+            .collect();
+
+        let v = validate_against_empirical(&empirical, &simulated);
+        assert_eq!(v.n, 64);
+        assert!(v.pearson_r > 0.99, "correlated signals should correlate: r={}", v.pearson_r);
+        assert!(v.rmse < 0.05);
+    }
+
+    #[test]
+    fn test_validate_rejects_uncorrelated_signal() {
+        // Simulated signal is a cosine while empirical is a sine -> anti-correlated.
+        let empirical: Vec<f64> = (0..64).map(|i| (i as f64 * 0.3).sin()).collect();
+        let simulated: Vec<f64> = (0..64).map(|i| (i as f64 * 0.3).cos()).collect();
+
+        let v = validate_against_empirical(&empirical, &simulated);
+        assert!(v.pearson_r < 0.1, "uncorrelated signals should not correlate: r={}", v.pearson_r);
+    }
+}

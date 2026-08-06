@@ -195,6 +195,11 @@ pub struct Scope {
     pub subject: Option<String>,
     /// Dataset scope (optional)
     pub dataset: Option<String>,
+    /// Graph-traversal scope (optional): restricted set of connectome node ids
+    /// a token may read. `None` means no node-level restriction (subject/cohort
+    /// scoping still applies). Enables e.g. "read a subject's tau-diffusion node
+    /// but not the raw underlying imaging" (Phase 4 capability extension).
+    pub node_scope: Option<Vec<String>>,
 }
 
 /// Capability token with Ed25519 signature and HMAC-chained caveats
@@ -210,6 +215,8 @@ pub struct CapabilityToken {
     pub cohort_scope: Option<String>,
     /// Dataset scope (optional)
     pub dataset_scope: Option<String>,
+    /// Graph-traversal node scope (optional): restricted connectome node ids.
+    pub node_scope: Option<Vec<String>>,
     /// Allowed action
     pub action: Action,
     /// Expiry timestamp (nanoseconds since epoch)
@@ -248,6 +255,7 @@ impl CapabilityToken {
             resource_class,
             cohort_scope,
             dataset_scope,
+            node_scope: None,
             action,
             expiry_ns: expiry,
             parent_token_id: None,
@@ -264,6 +272,7 @@ impl CapabilityToken {
         action: Option<Action>,
         cohort_scope: Option<String>,
         dataset_scope: Option<String>,
+        node_scope: Option<Vec<String>>,
         ttl: Duration,
         root_verifying_key: &VerifyingKey,
     ) -> Result<Self> {
@@ -308,6 +317,16 @@ impl CapabilityToken {
             }
         }
 
+        // Node (graph-traversal) scope must be a subset of the parent's node scope.
+        let new_node = node_scope.or_else(|| self.node_scope.clone());
+        if let (Some(parent), Some(child)) = (&self.node_scope, &new_node) {
+            if !child.iter().all(|n| parent.contains(n)) {
+                return Err(CapabilityError::AttenuationNotAllowed(
+                    "Node scope cannot be expanded in attenuation".to_string(),
+                ).into());
+            }
+        }
+
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         let expiry = (now + ttl.as_nanos() as i64).min(self.expiry_ns); // Cannot exceed parent expiry
         let token_id = Uuid::new_v4().to_string();
@@ -321,6 +340,7 @@ impl CapabilityToken {
             resource_class: new_resource,
             cohort_scope: new_cohort,
             dataset_scope: new_dataset,
+            node_scope: new_node,
             action: new_action,
             expiry_ns: expiry,
             parent_token_id: Some(self.token_id.clone()),
@@ -452,6 +472,19 @@ impl CapabilityToken {
             cohort: self.cohort_scope.clone(),
             subject: None,
             dataset: self.dataset_scope.clone(),
+            node_scope: self.node_scope.clone(),
+        }
+    }
+
+    /// Graph-traversal access check: a token with a `node_scope` may only read
+    /// connectome nodes listed in that scope. A token without a node scope places
+    /// no node-level restriction (subject/cohort scoping still governs). This is the
+    /// enabler for "read a subject's tau-diffusion node but not the raw underlying
+    /// imaging" — the token is attenuated to exactly the derived node(s).
+    pub fn can_access_node(&self, node_id: &str) -> bool {
+        match &self.node_scope {
+            None => true,
+            Some(nodes) => nodes.iter().any(|n| n == node_id),
         }
     }
 }
@@ -642,9 +675,29 @@ impl CapabilityVerifier {
             action,
             scope.cohort,
             scope.dataset,
+            scope.node_scope,
             Duration::from_secs(3600),
             self.root_key.verifying_key(),
         )
+    }
+
+    /// Verify a token *and* assert it is permitted to read a specific connectome
+    /// node under its graph-traversal scope. Returns [`CapabilityError::InsufficientScope`]
+    /// if the node is outside the token's `node_scope` (when one is set).
+    pub fn assert_node_access(&self, token: &CapabilityToken, node_id: &str) -> Result<()> {
+        self.verify(token)?;
+        if !token.can_access_node(node_id) {
+            return Err(CapabilityError::InsufficientScope {
+                required: format!("node:{node_id}"),
+                actual: token
+                    .node_scope
+                    .as_ref()
+                    .map(|n| n.join(","))
+                    .unwrap_or_else(|| "*".to_string()),
+            }
+            .into());
+        }
+        Ok(())
     }
 
     /// Get the root verifying key (for distribution to verifiers)
@@ -785,6 +838,7 @@ mod tests {
             Some(Action::Read),
             None,
             None,
+            None,
             Duration::from_secs(1800),
             service.verifying_key(),
         ).unwrap();
@@ -813,6 +867,7 @@ mod tests {
             None,
             None,
             Some("cohort_2".to_string()),
+            None,
             None,
             Duration::from_secs(1800),
             service.verifying_key(),
@@ -913,5 +968,57 @@ mod tests {
             Err(_) => false, // failed to even parse the tampered token
         };
         assert!(!accepted, "a forged/tampered capability token must be rejected");
+    }
+
+    /// Phase 4 capability extension: a token can be attenuated to a specific
+    /// connectome node (graph-traversal scope), and `assert_node_access` enforces
+    /// it — e.g. read a subject's derived tau-diffusion node but not the raw imaging.
+    #[test]
+    fn test_graph_traversal_node_scope() {
+        let root_key = RootKeyPair::generate();
+        let verifier = CapabilityVerifier::new(root_key.clone());
+
+        let broad = CapabilityToken::new_root(
+            "researcher_1".to_string(),
+            DataClass::StructuralMri,
+            Action::Read,
+            Duration::from_secs(3600),
+            &root_key.signing_key(),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Attenuate to exactly the derived tau-diffusion node.
+        let scoped = broad
+            .attenuate(
+                None,
+                None,
+                None,
+                None,
+                Some(vec!["tau_diffusion_l".to_string()]),
+                Duration::from_secs(1800),
+                verifier.verifying_key(),
+            )
+            .unwrap();
+
+        assert!(verifier.assert_node_access(&scoped, "tau_diffusion_l").is_ok());
+        assert!(verifier.assert_node_access(&scoped, "raw_t1_l").is_err());
+
+        // Attenuation cannot expand the node set beyond the parent's scope.
+        assert!(scoped
+            .attenuate(
+                None,
+                None,
+                None,
+                None,
+                Some(vec!["tau_diffusion_l".to_string(), "raw_t1_l".to_string()]),
+                Duration::from_secs(1800),
+                verifier.verifying_key(),
+            )
+            .is_err());
+
+        // A token without a node scope has no node-level restriction.
+        assert!(verifier.assert_node_access(&broad, "raw_t1_l").is_ok());
     }
 }

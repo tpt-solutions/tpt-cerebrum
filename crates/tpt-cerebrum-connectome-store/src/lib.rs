@@ -231,6 +231,22 @@ pub struct ConnectomeStore {
     structural_csr: RwLock<Option<CsMat<f32>>>,
     functional_csr: RwLock<Option<CsMat<f32>>>,
     csr_dirty: RwLock<bool>,
+    // Record of which graph nodes/edges each biophysical simulation touched.
+    // Keyed by run id; populated by `record_simulation_scope` so a simulation
+    // run can later be re-associated with the exact connectome subgraph it
+    // exercised (see `crates/tpt-cerebrum-core` persistence wiring).
+    simulation_scopes: RwLock<AHashMap<String, SimulationScope>>,
+}
+
+/// Which connectome nodes/edges a single simulation run touched.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimulationScope {
+    pub run_id: String,
+    /// Connectome node ids (e.g. macro-scale region ids) the run exercised.
+    pub node_ids: Vec<String>,
+    /// Connectome edge ids the run exercised, encoded as `"{source}|{target}|{edge_type}"`.
+    pub edge_ids: Vec<String>,
+    pub recorded_at: DateTime<Utc>,
 }
 
 /// Adjacency index for fast neighbor lookups
@@ -255,6 +271,7 @@ impl ConnectomeStore {
             structural_csr: RwLock::new(None),
             functional_csr: RwLock::new(None),
             csr_dirty: RwLock::new(true),
+            simulation_scopes: RwLock::new(AHashMap::new()),
         }
     }
 
@@ -965,9 +982,91 @@ impl ConnectomeStore {
         self.nodes.read().len()
     }
 
+    /// Return every node id in internal (CSR/index) order.
+    ///
+    /// This ordering is identical to the row/column indexing used by
+    /// [`ConnectomeStore::get_structural_csr`] / [`ConnectomeStore::get_functional_csr`],
+    /// so callers building an adjacency matrix from those CSR views can map a matrix
+    /// index back to a node id. Orphan nodes (no incident edges) are included.
+    pub fn node_ids(&self) -> Vec<String> {
+        self.index_map.read().idx_to_id.clone()
+    }
+
     /// Get edge count
     pub fn edge_count(&self) -> usize {
         self.edges.read().len()
+    }
+
+    /// Record which connectome nodes (and their incident edges) a simulation run
+    /// touched. `node_ids` identifies the macro/micro nodes the run exercised
+    /// (e.g. Jansen-Rit neural-mass regions); every edge incident to one of those
+    /// nodes is captured automatically as an edge id of the form
+    /// `"{source}|{target}|{edge_type}"`.
+    ///
+    /// This is the connectome-store half of simulation-output persistence: it
+    /// makes "which nodes/edges did simulation X touch" a first-class, queryable
+    /// fact rather than something only recoverable from the run's relational row.
+    pub fn record_simulation_scope(&self, run_id: &str, node_ids: &[String]) -> Result<()> {
+        if node_ids.is_empty() {
+            let mut scopes = self.simulation_scopes.write();
+            scopes.insert(run_id.to_string(), SimulationScope {
+                run_id: run_id.to_string(),
+                node_ids: Vec::new(),
+                edge_ids: Vec::new(),
+                recorded_at: Utc::now(),
+            });
+            return Ok(());
+        }
+
+        let mut edge_ids = Vec::new();
+        let mut node_set: AHashMap<&str, ()> = AHashMap::new();
+        for n in node_ids {
+            node_set.insert(n.as_str(), ());
+        }
+
+        // Capture edges incident to any touched node.
+        let edges = self.edges.read();
+        for e in edges.iter() {
+            let incident = node_set.contains_key(e.source.as_str())
+                || node_set.contains_key(e.target.as_str());
+            if incident {
+                edge_ids.push(format!("{}|{}|{}", e.source, e.target, e.edge_type));
+            }
+        }
+
+        let mut scopes = self.simulation_scopes.write();
+        scopes.insert(run_id.to_string(), SimulationScope {
+            run_id: run_id.to_string(),
+            node_ids: node_ids.to_vec(),
+            edge_ids,
+            recorded_at: Utc::now(),
+        });
+        Ok(())
+    }
+
+    /// Get the connectome scope a simulation run touched, if recorded.
+    pub fn get_simulation_scope(&self, run_id: &str) -> Option<SimulationScope> {
+        self.simulation_scopes.read().get(run_id).cloned()
+    }
+
+    /// List the run ids that touched a given node (reverse lookup).
+    ///
+    /// A node is considered touched if it is in a run's `node_ids` *or* appears
+    /// as an endpoint of any edge the run touched.
+    pub fn simulation_scopes_for_node(&self, node_id: &str) -> Vec<String> {
+        let scopes = self.simulation_scopes.read();
+        let target = node_id.to_string();
+        scopes.values()
+            .filter(|s| {
+                s.node_ids.iter().any(|n| n == &target)
+                    || s.edge_ids.iter().any(|e| {
+                        let parts: Vec<&str> = e.split('|').collect();
+                        parts.first().map_or(false, |p| *p == target)
+                            || parts.get(1).map_or(false, |p| *p == target)
+                    })
+            })
+            .map(|s| s.run_id.clone())
+            .collect()
     }
 
     /// Serialize the entire graph
@@ -978,6 +1077,7 @@ impl ConnectomeStore {
         let data = GraphData {
             nodes: nodes.values().cloned().collect(),
             edges: edges.clone(),
+            simulation_scopes: self.simulation_scopes.read().values().cloned().collect(),
         };
 
         to_stdvec(&data).context("Graph serialization")
@@ -993,6 +1093,9 @@ impl ConnectomeStore {
         }
         for edge in data.edges {
             store.add_edge(edge)?;
+        }
+        for scope in data.simulation_scopes {
+            store.simulation_scopes.write().insert(scope.run_id.clone(), scope);
         }
 
         Ok(store)
@@ -1018,6 +1121,7 @@ pub(crate) fn euclidean(a: [f32; 3], b: [f32; 3]) -> f32 {
 struct GraphData {
     nodes: Vec<ConnectomeNode>,
     edges: Vec<ConnectomeEdge>,
+    simulation_scopes: Vec<SimulationScope>,
 }
 
 /// Extracted subgraph
@@ -1702,5 +1806,57 @@ mod tests {
         assert_eq!(restored.node_count(), N);
         assert_eq!(restored.edge_count(), synapses);
         assert_eq!(restored.get_synapses(Some("gaba")).len(), gaba_before);
+    }
+
+    #[test]
+    fn test_simulation_scope_record_and_query() {
+        let store = ConnectomeStore::new();
+        store.add_node(ConnectomeNode {
+            id: "ctx_l".to_string(),
+            node_type: NodeType::Region,
+            label: "ctx_l".to_string(),
+            attributes: NodeAttributes::default(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }).unwrap();
+        store.add_node(ConnectomeNode {
+            id: "hip_l".to_string(),
+            node_type: NodeType::Region,
+            label: "hip_l".to_string(),
+            attributes: NodeAttributes::default(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }).unwrap();
+        store.add_edge(ConnectomeEdge {
+            source: "ctx_l".to_string(),
+            target: "hip_l".to_string(),
+            edge_type: EdgeType::FunctionalConnectivity,
+            attributes: EdgeAttributes::default(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }).unwrap();
+
+        // A neural-mass run over ctx_l should record the node and its incident edge.
+        store.record_simulation_scope("run1", &["ctx_l".to_string()]).unwrap();
+        let scope = store.get_simulation_scope("run1").unwrap();
+        assert_eq!(scope.node_ids, vec!["ctx_l".to_string()]);
+        assert_eq!(scope.edge_ids.len(), 1);
+        assert!(scope.edge_ids[0].starts_with("ctx_l|hip_l|functional_connectivity"));
+
+        // Reverse lookup: which runs touched hip_l via an incident edge?
+        let runs = store.simulation_scopes_for_node("hip_l");
+        assert!(runs.contains(&"run1".to_string()));
+
+        // Empty scope is still recorded (e.g. abstract spiking network with no
+        // connectome nodes).
+        store.record_simulation_scope("run2", &[]).unwrap();
+        let empty = store.get_simulation_scope("run2").unwrap();
+        assert!(empty.node_ids.is_empty());
+
+        // Scope survives serialization round-trip.
+        let bytes = store.to_bytes().unwrap();
+        let restored = ConnectomeStore::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.get_simulation_scope("run1").unwrap().node_ids, vec!["ctx_l".to_string()]);
+        assert_eq!(restored.get_simulation_scope("run2").unwrap().node_ids.len(), 0);
     }
 }
