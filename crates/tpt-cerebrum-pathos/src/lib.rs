@@ -6,6 +6,8 @@
 //! - Neuro-Metabolic: FDG-PET glucose metabolism, neurovascular uncoupling
 //! - Neuro-Psychiatric: circuit-level dysfunction modules
 
+pub mod diffusion;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -136,18 +138,75 @@ impl PathosModule {
             AuditOutcome::Success,
         ).await?;
 
-        // In practice, would:
-        // 1. Load structural connectome from connectome-store
-        // 2. Initialize seed regions with pathology
-        // 3. Run diffusion on graph using traversal API
-        // 4. Store results
+        // Load the structural connectome (macro-scale adjacency) and its region
+        // ordering from the custom connectome-store.
+        let store = self.core.connectome_store();
+        let csr = store.get_structural_csr().map_err(|e| {
+            PathosError::ProteopathyError(format!("failed to load structural connectome: {e}"))
+        })?;
+        let ids = store.region_node_ids();
+
+        // Resolve seed region names to matrix indices.
+        let index_of: HashMap<&str, usize> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), i))
+            .collect();
+        let mut seed_indices = Vec::new();
+        for seed in &config.seed_regions {
+            match index_of.get(seed.as_str()) {
+                Some(&i) => seed_indices.push(i),
+                None => {
+                    return Err(PathosError::ProteopathyError(format!(
+                        "seed region '{}' not found in connectome ({} regions)",
+                        seed,
+                        ids.len()
+                    ))
+                    .into())
+                }
+            }
+        }
+
+        let dcfg = diffusion::DiffusionConfig {
+            time_steps: config.time_steps,
+            dt: 1.0,
+            diffusion_rate: config.diffusion_rate,
+            clearance_rate: config.clearance_rate,
+            connectivity_weight: config.connectivity_weight,
+            seed_indices,
+        };
+        let out = diffusion::graph_diffusion(&csr, &dcfg);
+
+        let n_steps = out.history.len();
+        let n_regions = out.final_burden.len();
+        let mut flat = Vec::with_capacity(n_steps * n_regions);
+        for step in &out.history {
+            flat.extend_from_slice(step);
+        }
+        let concentration_over_time =
+            Array2::from_shape_vec((n_steps, n_regions), flat).map_err(|e| {
+                PathosError::ProteopathyError(format!("result reshape failed: {e}"))
+            })?;
+
+        let final_burden = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.clone(), out.final_burden[i]))
+            .collect();
+
+        info!(
+            subject = subject_id,
+            protein = ?config.protein,
+            regions = n_regions,
+            "Proteopathy diffusion complete"
+        );
 
         Ok(ProteopathyResult {
             simulation_id: Uuid::new_v4().to_string(),
             subject_id: subject_id.to_string(),
             config,
-            concentration_over_time: Array2::zeros((10, 68)),
-            final_burden: HashMap::new(),
+            concentration_over_time,
+            final_burden,
             computed_at: Utc::now(),
         })
     }
@@ -251,5 +310,38 @@ mod tests {
             connectivity_weight: 1.0,
         };
         assert_eq!(config.protein, ProteopathyProtein::Tau);
+    }
+
+    #[test]
+    fn test_graph_diffusion_spreads_from_seed() {
+        // 3-node chain: 0 -- 1 -- 2 (symmetric edges).
+        let mut trip = sprs::TriMat::new((3, 3));
+        trip.add_triplet(0, 1, 1.0);
+        trip.add_triplet(1, 0, 1.0);
+        trip.add_triplet(1, 2, 1.0);
+        trip.add_triplet(2, 1, 1.0);
+        let mat: sprs::CsMat<f32> = trip.to_csr();
+
+        let cfg = diffusion::DiffusionConfig {
+            time_steps: 300,
+            dt: 1.0,
+            diffusion_rate: 0.5,
+            clearance_rate: 0.01,
+            connectivity_weight: 1.0,
+            seed_indices: vec![0],
+        };
+        let out = diffusion::graph_diffusion(&mat, &cfg);
+
+        assert!(diffusion::is_valid(&out), "burden must be finite and non-negative");
+        // Seeded source stays pinned at 1.0.
+        assert!((out.final_burden[0] - 1.0).abs() < 1e-6);
+        // Burden decreases with graph distance: neighbour (1) > two hops (2).
+        assert!(
+            out.final_burden[1] > out.final_burden[2],
+            "burden should decrease with distance: {} vs {}",
+            out.final_burden[1],
+            out.final_burden[2]
+        );
+        assert!(out.final_burden[2] > 0.0, "node 2 should receive some pathology");
     }
 }

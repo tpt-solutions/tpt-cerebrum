@@ -160,6 +160,35 @@ frontend:
             pathType: Prefix
     tls: []
 
+# Phase 2 (cytos) — Scanpy pipeline executor + ingestion worker.
+# Mirrors the `scanpy` and `cytos-ingest` services in docker-compose.yml (profile: phase2).
+cytosIngest:
+  enabled: false          # Phase 2 — enable when running single-cell / spatial ingestion
+  scanpyImage: quay.io/biocontainers/scanpy:1.9.6--pyhdfd78af_0
+  ingestImage: tpt-cerebrum-connectome-store:latest
+  imagePullPolicy: IfNotPresent
+  resources:
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+    requests:
+      cpu: 1000m
+      memory: 2Gi
+  env:
+    CONNECTOME_STORE_ADDR: "connectome-store:50051"
+    MINIO_ENDPOINT: "minio:9000"
+    MINIO_ACCESS_KEY: "minioadmin"
+    MINIO_SECRET_KEY: "minioadmin"
+    MINIO_BUCKET: "tpt-cerebrum"
+    RUST_LOG: info
+  service:
+    port: 8083
+    type: ClusterIP
+  healthCheck:
+    enabled: true
+    path: /health
+    port: 8083
+
 # Redis (optional, for caching/sessions)
 redis:
   enabled: false

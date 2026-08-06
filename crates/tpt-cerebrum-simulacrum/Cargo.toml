@@ -24,6 +24,7 @@ tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
 ndarray = { workspace = true }
 nalgebra = { workspace = true }
 sprs = { workspace = true }
+rand = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

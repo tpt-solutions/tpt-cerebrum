@@ -53,7 +53,9 @@ pub enum NodeType {
     Region,       // Macro: Desikan-Killiany, Schaefer atlas regions
     Column,       // Meso: Cortical columns
     Nucleus,      // Meso: Subcortical nuclei
-    Cell,         // Micro: Individual neurons/glia
+    Cell,         // Micro: Generic individual cells (used for spatial spots / pseudo-cells)
+    Neuron,       // Micro: Individual neurons
+    GlialCell,    // Micro: Astrocytes, oligodendrocytes, microglia, etc.
     Gene,         // Micro: Gene expression nodes
 }
 
@@ -64,6 +66,8 @@ impl fmt::Display for NodeType {
             NodeType::Column => write!(f, "column"),
             NodeType::Nucleus => write!(f, "nucleus"),
             NodeType::Cell => write!(f, "cell"),
+            NodeType::Neuron => write!(f, "neuron"),
+            NodeType::GlialCell => write!(f, "glial_cell"),
             NodeType::Gene => write!(f, "gene"),
         }
     }
@@ -335,6 +339,105 @@ impl ConnectomeStore {
         *self.csr_dirty.write() = true;
 
         Ok(())
+    }
+
+    /// Add a neuron node in the micro-scale connectome.
+    ///
+    /// `mni` is the cell body coordinate in MNI152 space (used by the cross-scale
+    /// spatial join against macro-scale region nodes). `neurotransmitter` is the
+    /// primary transmitter (e.g. `"gaba"`, `"glutamate"`).
+    pub fn add_neuron_node(
+        &self,
+        id: &str,
+        mni: [f32; 3],
+        neurotransmitter: Option<&str>,
+        cell_subtype: Option<&str>,
+    ) -> Result<()> {
+        let node = ConnectomeNode {
+            id: id.to_string(),
+            node_type: NodeType::Neuron,
+            label: id.to_string(),
+            attributes: NodeAttributes {
+                coordinates_mni: Some(mni),
+                neurotransmitter: neurotransmitter.map(|s| s.to_string()),
+                cell_type: cell_subtype.map(|s| s.to_string()),
+                ..Default::default()
+            },
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        self.add_node(node)
+    }
+
+    /// Add a glial cell node in the micro-scale connectome (astrocyte, oligodendrocyte, microglia...).
+    pub fn add_glial_node(
+        &self,
+        id: &str,
+        mni: [f32; 3],
+        glial_class: &str,
+    ) -> Result<()> {
+        let node = ConnectomeNode {
+            id: id.to_string(),
+            node_type: NodeType::GlialCell,
+            label: id.to_string(),
+            attributes: NodeAttributes {
+                coordinates_mni: Some(mni),
+                cell_type: Some(glial_class.to_string()),
+                ..Default::default()
+            },
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        self.add_node(node)
+    }
+
+    /// Add a synapse edge between two micro-scale nodes (neurons or cells), weighted
+    /// by connection strength and annotated with neurotransmitter identity, receptor
+    /// density, and plasticity state — the extra attributes the custom graph engine
+    /// exposes for circuit-level analysis (Phase 2 scale checkpoint).
+    pub fn add_synapse_edge(
+        &self,
+        source: &str,
+        target: &str,
+        weight: f32,
+        neurotransmitter: Option<&str>,
+        receptor_density: Option<f32>,
+        plasticity_state: Option<f32>,
+    ) -> Result<()> {
+        let edge = ConnectomeEdge {
+            source: source.to_string(),
+            target: target.to_string(),
+            edge_type: EdgeType::Synapse,
+            attributes: EdgeAttributes {
+                weight,
+                neurotransmitter: neurotransmitter.map(|s| s.to_string()),
+                receptor_density,
+                plasticity_state,
+                ..Default::default()
+            },
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        self.add_edge(edge)
+    }
+
+    /// Get all synapse edges (optionally for one neurotransmitter class).
+    pub fn get_synapses(&self, neurotransmitter: Option<&str>) -> Vec<ConnectomeEdge> {
+        let edges = self.get_edges_by_type(EdgeType::Synapse);
+        match neurotransmitter {
+            Some(nt) => edges
+                .into_iter()
+                .filter(|e| e.attributes.neurotransmitter.as_deref() == Some(nt))
+                .collect(),
+            None => edges,
+        }
+    }
+
+    /// Sum of synapse weights incident to a micro-scale node (proxy for its
+    /// input/output synaptic budget). Used in load tests and circuit analysis.
+    pub fn synapse_strength(&self, node_id: &str) -> Result<f32> {
+        let outgoing = self.get_neighbors(node_id, Some(EdgeType::Synapse))?;
+        Ok(outgoing.iter().map(|(_, e)| e.attributes.weight).sum())
     }
 
     /// Get edges by type
@@ -816,6 +919,47 @@ impl ConnectomeStore {
             .collect()
     }
 
+    /// Spatial cross-scale join (MSCG concept, spec §3): return every node of one
+    /// of `target_types` whose MNI152 coordinate lies within `radius_mm` of
+    /// `region_id`'s coordinate, paired with the euclidean distance in mm.
+    ///
+    /// Nodes that carry no coordinate fall back to hemisphere membership: a node
+    /// in the same hemisphere as the region joins with distance `0.0`, otherwise
+    /// it is excluded. This powers the Phase 2 cross-scale query
+    /// (macro region -> micro cell/gene) without a separate spatial index.
+    pub fn join_region(
+        &self,
+        region_id: &str,
+        target_types: &[NodeType],
+        radius_mm: f32,
+    ) -> Result<Vec<(ConnectomeNode, f32)>> {
+        let region = self
+            .get_node(region_id)
+            .ok_or_else(|| ConnectomeError::NodeNotFound(region_id.to_string()))?;
+        let region_mni = region.attributes.coordinates_mni;
+        let hemi = region.attributes.hemisphere.clone();
+
+        let mut out = Vec::new();
+        for ty in target_types {
+            for n in self.get_nodes_by_type(*ty) {
+                let dist = match (region_mni, n.attributes.coordinates_mni) {
+                    (Some(r), Some(c)) => euclidean(r, c),
+                    _ => {
+                        if hemi.as_deref() == n.attributes.hemisphere.as_deref() {
+                            0.0
+                        } else {
+                            f32::MAX
+                        }
+                    }
+                };
+                if dist <= radius_mm {
+                    out.push((n, dist));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Get node count
     pub fn node_count(&self) -> usize {
         self.nodes.read().len()
@@ -859,6 +1003,14 @@ impl Default for ConnectomeStore {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Euclidean distance between two MNI152 coordinates (mm).
+pub(crate) fn euclidean(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
 /// Graph data for serialization
@@ -1432,5 +1584,123 @@ mod tests {
         let restored = ConnectomeStore::from_bytes(&bytes).unwrap();
         assert_eq!(restored.node_count(), N);
         assert_eq!(restored.edge_count(), N * K);
+    }
+
+    /// Cross-scale join correctness test (TODO.md Phase 2 "Cross-scale join
+    /// correctness test"): a macro region centroid must pull in the nearby micro
+    /// neuron nodes and exclude a distant one, returning exact euclidean distances.
+    #[test]
+    fn test_join_region_spatial() {
+        let store = ConnectomeStore::new();
+
+        store.add_node(ConnectomeNode {
+            id: "lh_hipp".to_string(),
+            node_type: NodeType::Region,
+            label: "Hippocampus".to_string(),
+            attributes: NodeAttributes {
+                hemisphere: Some("left".to_string()),
+                coordinates_mni: Some([-24.0, -18.0, -18.0]),
+                ..Default::default()
+            },
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }).unwrap();
+
+        // Nearby neurons (within ~3mm of the region centroid).
+        store.add_neuron_node("n_near1", [-23.0, -17.0, -17.0], Some("glutamate"), None).unwrap();
+        store.add_neuron_node("n_near2", [-25.0, -19.0, -19.0], Some("gaba"), None).unwrap();
+        // Distant neuron (right hemisphere, far away).
+        store.add_neuron_node("n_far", [40.0, 30.0, 20.0], Some("glutamate"), None).unwrap();
+
+        let joined = store
+            .join_region("lh_hipp", &[NodeType::Neuron], 8.0)
+            .unwrap();
+        let ids: Vec<&str> = joined.iter().map(|(n, _)| n.id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "only the two nearby neurons join");
+        assert!(ids.contains(&"n_near1"));
+        assert!(ids.contains(&"n_near2"));
+        assert!(!ids.contains(&"n_far"));
+
+        // Distances are exact euclidean values.
+        let d1 = joined.iter().find(|(n, _)| n.id == "n_near1").unwrap().1;
+        let expected = ((1.0f32).powi(2) * 3.0).sqrt(); // sqrt(3) ~ 1.732
+        assert!((d1 - expected).abs() < 1e-4);
+    }
+
+    /// Micro-scale synapse test: a small recurrent inhibitory circuit with typed
+    /// synapses (GABA / glutamate) exercising the Phase 2 synapse attributes.
+    #[test]
+    fn test_micro_scale_synapse() {
+        let store = ConnectomeStore::new();
+
+        store.add_neuron_node("n1", [-40.0, -30.0, -10.0], Some("glutamate"), Some("PYN")).unwrap();
+        store.add_neuron_node("n2", [-41.0, -31.0, -9.0], Some("gaba"), Some("INT")).unwrap();
+        store.add_glial_node("g1", [-40.5, -30.5, -9.5], "astrocyte").unwrap();
+
+        store.add_synapse_edge("n1", "n2", 0.8, Some("glutamate"), Some(1.0), Some(0.5)).unwrap();
+        store.add_synapse_edge("n2", "n1", 0.4, Some("gaba"), Some(0.7), Some(0.2)).unwrap();
+
+        assert_eq!(store.get_synapses(None).len(), 2);
+        assert_eq!(store.get_synapses(Some("gaba")).len(), 1);
+        assert!((store.synapse_strength("n1").unwrap() - 0.8).abs() < 1e-6);
+
+        // The synapse edges must not pollute macro-scale structural edge queries.
+        let metrics = store.compute_metrics().unwrap();
+        assert_eq!(metrics.node_count, 3);
+        assert_eq!(
+            store.get_edges_by_type(EdgeType::StructuralTract).len(),
+            0,
+            "synapses are not StructuralTract edges"
+        );
+    }
+
+    /// Phase 2 micro-scale load / scale-ceiling checkpoint (TODO.md cross-phase
+    /// dependency #2). Builds a realistic micro-circuit: `N` neurons with a
+    /// sparse, degree-`K` synapse graph, then validates counts and that
+    /// neighbor traversal + serialization remain correct at that scale. This is
+    /// the explicit risk checkpoint against the Phase 0 on-disk ADR.
+    #[test]
+    fn test_micro_scale_load_checkpoint() {
+        const N: usize = 5_000; // neurons
+        const K: usize = 20;     // average synapse degree (directed)
+
+        let store = ConnectomeStore::new();
+        for i in 0..N {
+            let mni = [
+                (i as f32 * 0.01) - 50.0,
+                ((i / 100) as f32 * 0.1) - 50.0,
+                ((i % 50) as f32 * 0.2) - 5.0,
+            ];
+            let nt = if i % 4 == 0 { Some("gaba") } else { Some("glutamate") };
+            store.add_neuron_node(&format!("n{i}"), mni, nt, None).unwrap();
+        }
+
+        let mut synapses = 0usize;
+        for i in 0..N {
+            for d in 1..=K {
+                let j = (i * 2654435761 ^ d.wrapping_mul(40503)) % N;
+                if j != i {
+                    let w = ((i + j) % 100) as f32 / 100.0 + 0.01;
+                    let nt = if i % 4 == 0 { Some("gaba") } else { Some("glutamate") };
+                    store.add_synapse_edge(&format!("n{i}"), &format!("n{j}"), w, nt, None, None).unwrap();
+                    synapses += 1;
+                }
+            }
+        }
+
+        assert_eq!(store.node_count(), N);
+        assert_eq!(store.edge_count(), synapses, "synapse edge count must match");
+
+        // Traversal correctness: a neuron's outgoing neighbors equal its degree.
+        let out = store.get_neighbors(&format!("n0"), Some(EdgeType::Synapse)).unwrap();
+        assert_eq!(out.len(), K, "node 0 has exactly K outgoing synapses");
+
+        // Serialization round-trip preserves the micro-scale graph.
+        let gaba_before = store.get_synapses(Some("gaba")).len();
+        let bytes = store.to_bytes().unwrap();
+        let restored = ConnectomeStore::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.node_count(), N);
+        assert_eq!(restored.edge_count(), synapses);
+        assert_eq!(restored.get_synapses(Some("gaba")).len(), gaba_before);
     }
 }

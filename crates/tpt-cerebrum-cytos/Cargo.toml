@@ -7,11 +7,18 @@ authors = { workspace = true }
 repository = { workspace = true }
 description = "Cellular, molecular & spatial biology (Phase 2)"
 
+[features]
+# Real `.h5ad` / 10x `.h5` parsing requires a system HDF5 install. It is gated
+# behind this feature so the default build (and CI) stays portable and compiles
+# the pure-Rust interchange parsers instead. See `Interchange` readers below.
+hdf5 = ["dep:hdf5"]
+
 [dependencies]
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+csv = "1.3"
 chrono = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true }
@@ -20,9 +27,11 @@ tpt-cerebrum-core = { path = "../tpt-cerebrum-core" }
 tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
 tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
+tpt-cerebrum-harmonize = { path = "../tpt-cerebrum-harmonize" }
 ndarray = { workspace = true }
 nalgebra = { workspace = true }
-# hdf5 = { workspace = true }  # Requires system HDF5 installation
+hdf5 = { version = "0.8", optional = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+tempfile = { workspace = true }

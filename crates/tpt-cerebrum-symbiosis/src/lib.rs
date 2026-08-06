@@ -5,6 +5,8 @@
 //! - Neuromodulation electric-field simulation: DBS, TMS, tDCS
 //! - Neuroprosthetics: bidirectional sensory-restoration modeling
 
+pub mod field;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -215,19 +217,107 @@ impl SymbiosisModule {
             AuditOutcome::Success,
         ).await?;
 
-        // In practice, would:
-        // 1. Load patient-specific anatomy from volumetric store
-        // 2. Build FEM mesh
-        // 3. Solve Maxwell's equations for electric field
-        // 4. Compute activation volumes
+        // Best-effort quasi-static monopole solver (see `field` module). The
+        // patient-specific FEM refinement via `config.patient_anatomy_path` is
+        // the intended follow-on, not performed here.
+        let sigma = config
+            .parameters
+            .get("conductivity")
+            .copied()
+            .unwrap_or(0.3); // S/m, ~grey matter
+        let current = config.parameters.get("current").copied().unwrap_or(1.0);
+        let half_extent = config.parameters.get("extent").copied().unwrap_or(20.0);
+        let step = config.parameters.get("step").copied().unwrap_or(2.0);
+        let threshold = config.parameters.get("threshold").copied().unwrap_or(0.1);
+
+        // Anode at the target; return electrode offset along -z by default.
+        let mut return_pos = config.target_coordinates;
+        if let (Some(x), Some(y), Some(z)) = (
+            config.parameters.get("return_x"),
+            config.parameters.get("return_y"),
+            config.parameters.get("return_z"),
+        ) {
+            return_pos = [*x, *y, *z];
+        } else {
+            return_pos[2] -= 30.0;
+        }
+        let electrodes = vec![
+            field::Electrode {
+                position: config.target_coordinates,
+                current,
+            },
+            field::Electrode {
+                position: return_pos,
+                current: -current,
+            },
+        ];
+
+        let (points, mags) = field::sample_grid(
+            &config.target_coordinates,
+            half_extent,
+            step,
+            &electrodes,
+            sigma,
+        );
+
+        // Per-voxel field vector components for the result matrix.
+        let n = points.len();
+        let mut comps = Vec::with_capacity(n * 3);
+        let mut activated = 0usize;
+        let mut target_region = 0usize;
+        let mut target_activated = 0usize;
+        let mut sum_mag = 0.0f32;
+        let voxel_vol = step * step * step;
+        for (pt, &mag) in points.iter().zip(&mags) {
+            let e = field::field(pt, &electrodes, sigma);
+            comps.extend_from_slice(&e);
+            sum_mag += mag;
+            if mag > threshold {
+                activated += 1;
+            }
+            // Within 5 mm of the target => "target region".
+            let dx = pt[0] - config.target_coordinates[0];
+            let dy = pt[1] - config.target_coordinates[1];
+            let dz = pt[2] - config.target_coordinates[2];
+            if (dx * dx + dy * dy + dz * dz).sqrt() <= 5.0 {
+                target_region += 1;
+                if mag > threshold {
+                    target_activated += 1;
+                }
+            }
+        }
+
+        let field_magnitude = Array2::from_shape_vec((n, 3), comps).map_err(|e| {
+            SymbiosisError::NeuromodulationError(format!("result reshape failed: {e}"))
+        })?;
+
+        let activated_volume_mm3 = activated as f32 * voxel_vol;
+        let target_coverage = if target_region > 0 {
+            target_activated as f32 / target_region as f32
+        } else {
+            0.0
+        };
+        let mean_field = if n > 0 { sum_mag / n as f32 } else { 0.0 };
+        let peak_field = mags.iter().cloned().fold(0.0f32, f32::max);
+
+        let mut off_target_effects = HashMap::new();
+        off_target_effects.insert("peak_field_v_per_m".to_string(), peak_field);
+        off_target_effects.insert("mean_field_v_per_m".to_string(), mean_field);
+
+        info!(
+            subject = subject_id,
+            modality = ?config.modality,
+            voxels = n,
+            "Neuromodulation electric-field simulation complete"
+        );
 
         Ok(ElectricFieldResult {
             simulation_id: Uuid::new_v4().to_string(),
             config,
-            field_magnitude: Array2::zeros((1000, 3)),
-            activated_volume_mm3: 100.0,
-            target_coverage: 0.85,
-            off_target_effects: HashMap::new(),
+            field_magnitude,
+            activated_volume_mm3,
+            target_coverage,
+            off_target_effects,
             computed_at: Utc::now(),
         })
     }
@@ -269,5 +359,41 @@ mod tests {
             calibration_data: None,
         };
         assert_eq!(config.output_dimensions, 3);
+    }
+
+    #[test]
+    fn test_field_decays_with_distance() {
+        // Single +1 A monopole at origin in unit-conductivity medium.
+        let electrodes = vec![field::Electrode {
+            position: [0.0, 0.0, 0.0],
+            current: 1.0,
+        }];
+        let m1 = field::field_magnitude(&[1.0, 0.0, 0.0], &electrodes, 1.0);
+        let m2 = field::field_magnitude(&[2.0, 0.0, 0.0], &electrodes, 1.0);
+        // E ~ 1/r^2, so doubling distance should cut the magnitude ~4x.
+        assert!(m1 > 3.0 * m2, "field should decay ~1/r^2: {m1} vs {m2}");
+        // Field points away from a positive source (along +x here).
+        let e = field::field(&[1.0, 0.0, 0.0], &electrodes, 1.0);
+        assert!(e[0] > 0.0, "field should point away from + source");
+    }
+
+    #[test]
+    fn test_bipolar_field_nonzero_at_midpoint() {
+        // Anode at origin (+1), cathode at (0,0,10) (-1); field at midpoint.
+        let electrodes = vec![
+            field::Electrode {
+                position: [0.0, 0.0, 0.0],
+                current: 1.0,
+            },
+            field::Electrode {
+                position: [0.0, 0.0, 10.0],
+                current: -1.0,
+            },
+        ];
+        let e = field::field(&[0.0, 0.0, 5.0], &electrodes, 1.0);
+        let mag = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+        assert!(mag > 0.0, "bipolar montage must produce a field at midpoint");
+        // Field should point from anode toward cathode (+z).
+        assert!(e[2] > 0.0, "field should point anode->cathode: {:?}", e);
     }
 }

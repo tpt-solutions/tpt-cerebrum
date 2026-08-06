@@ -63,6 +63,50 @@ services:
       timeout: 10s
       retries: 3
 
+  # Phase 2 (cytos) — containerized Scanpy pipeline.
+  # `tpt-cerebrum-cytos` builds the durable-execution spec (normalize -> PCA ->
+  # UMAP -> Leiden -> marker genes) and hands it to `tpt-workflow`; this service
+  # is the execution target for those steps. It mounts the shared ingest volume so
+  # AnnData / interchange inputs and the produced cell_annotations.json land where
+  # the ingest API can pick them up.
+  scanpy:
+    image: quay.io/biocontainers/scanpy:1.9.6--pyhdfd78af_0
+    command: ["sleep", "infinity"]   # long-running executor; steps injected by tpt-workflow
+    volumes:
+      - ingest_data:/data
+    environment:
+      - SCANPY_DATA_DIR=/data
+      - RUST_LOG=info
+    depends_on:
+      - minio
+    profiles:
+      - phase2
+
+  # Phase 2 (cytos) — ingestion worker. Runs the connectome-store image in an
+  # "ingest" mode that calls `CytosModule::ingest_scrnaseq` /
+  # `ingest_spatial_transcriptomics` and writes expression matrices + spatial
+  # coordinates into the relational store (migration 0002_cytos) and the object store.
+  cytosol-ingest:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.connectome-store
+    command: ["/usr/local/bin/cerebrum-ingest", "--watch", "/data"]
+    volumes:
+      - ingest_data:/data
+    environment:
+      - CONNECTOME_STORE_ADDR=connectome-store:50051
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
+      - MINIO_BUCKET=tpt-cerebrum
+      - RUST_LOG=info
+    depends_on:
+      - connectome-store
+      - minio
+      - scanpy
+    profiles:
+      - phase2
+
   # Core API service
   api:
     build:
@@ -130,3 +174,4 @@ volumes:
   minio_data:
   connectome_store_data:
   tsdb_data:
+  ingest_data:

@@ -1,0 +1,115 @@
+{{- if .Values.cytosIngest.enabled }}
+# Phase 2 (cytos) ingestion: a Scanpy executor (for tpt-workflow pipeline steps) and
+# an ingest worker that runs CytosModule ingestion and writes expression matrices +
+# spatial coordinates into the relational store (migration 0002_cytos) and object store.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-scanpy
+  labels:
+    app.kubernetes.io/component: scanpy
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: scanpy
+      {{- include "tpt-cerebrum.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: scanpy
+        {{- include "tpt-cerebrum.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: scanpy
+          image: "{{ .Values.cytosIngest.scanpyImage }}"
+          imagePullPolicy: {{ .Values.cytosIngest.imagePullPolicy }}
+          command: ["sleep", "infinity"]
+          env:
+            - name: SCANPY_DATA_DIR
+              value: /data
+            - name: RUST_LOG
+              value: info
+          resources:
+            {{- toYaml .Values.cytosIngest.resources | nindent 12 }}
+          volumeMounts:
+            - name: ingest-data
+              mountPath: /data
+      volumes:
+        - name: ingest-data
+          persistentVolumeClaim:
+            claimName: {{ include "tpt-cerebrum.fullname" . }}-ingest
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-cytos-ingest
+  labels:
+    app.kubernetes.io/component: cytos-ingest
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: cytos-ingest
+      {{- include "tpt-cerebrum.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: cytos-ingest
+        {{- include "tpt-cerebrum.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      containers:
+        - name: cytos-ingest
+          image: "{{ .Values.cytosIngest.ingestImage }}"
+          imagePullPolicy: {{ .Values.cytosIngest.imagePullPolicy }}
+          command: ["/usr/local/bin/cerebrum-ingest", "--watch", "/data"]
+          env:
+            {{- toYaml .Values.cytosIngest.env | nindent 12 }}
+          resources:
+            {{- toYaml .Values.cytosIngest.resources | nindent 12 }}
+          volumeMounts:
+            - name: ingest-data
+              mountPath: /data
+      volumes:
+        - name: ingest-data
+          persistentVolumeClaim:
+            claimName: {{ include "tpt-cerebrum.fullname" . }}-ingest
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-ingest
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.connectomeStore.persistence.size }}
+  storageClassName: {{ .Values.global.storageClass | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-cytos-ingest
+  labels:
+    app.kubernetes.io/component: cytos-ingest
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.cytosIngest.service.type }}
+  ports:
+    - port: {{ .Values.cytosIngest.service.port }}
+      targetPort: 8083
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/component: cytos-ingest
+    {{- include "tpt-cerebrum.selectorLabels" . | nindent 4 }}
+{{- end }}
