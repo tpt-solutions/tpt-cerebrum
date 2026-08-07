@@ -17,6 +17,7 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 axum = { version = "0.7", features = ["macros", "json", "multipart"] }
 tower = { version = "0.4", features = ["util"] }
 tower-http = { version = "0.5", features = ["cors", "trace", "add-extension"] }
@@ -39,3 +40,7 @@ postcard = { workspace = true }
 [dev-dependencies]
 proptest = { workspace = true }
 axum-test = "21.0"
+
+[[bin]]
+name = "tpt-cerebrum-api"
+path = "src/main.rs"

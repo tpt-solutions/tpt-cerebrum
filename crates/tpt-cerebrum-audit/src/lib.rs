@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use hex;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sled::{Db, IVec};
@@ -179,6 +179,9 @@ pub struct AuditLedger {
     db: Db,
     latest_hash: Arc<RwLock<Option<String>>>,
     latest_sequence: Arc<RwLock<u64>>,
+    // Serializes the whole append critical section so concurrent callers cannot
+    // read the same prev_hash and fork/overwrite the chain head.
+    append_lock: Mutex<()>,
 }
 
 impl AuditLedger {
@@ -198,6 +201,7 @@ impl AuditLedger {
             db,
             latest_hash: Arc::new(RwLock::new(latest_hash)),
             latest_sequence: Arc::new(RwLock::new(latest_sequence)),
+            append_lock: Mutex::new(()),
         })
     }
 
@@ -230,6 +234,13 @@ impl AuditLedger {
         query_fingerprint: Option<String>,
         outcome: String,
     ) -> Result<AuditEvent> {
+        // Single critical section: read the chain head, allocate the next
+        // sequence number, build the chained event, persist it, and advance the
+        // chain head — all while holding `append_lock`. Without this, two
+        // concurrent appends could read the same `prev_hash` and produce a
+        // forked or overwritten chain head, breaking the hash chain.
+        let _guard = self.append_lock.lock();
+
         let prev_hash = self.latest_hash.read().clone();
         let sequence = {
             let mut seq = self.latest_sequence.write();
@@ -255,7 +266,7 @@ impl AuditLedger {
         self.db.insert(key, value)?;
         self.db.flush()?;
 
-        // Update latest state
+        // Update latest state atomically with the persisted row.
         *self.latest_hash.write() = Some(event.row_hash.clone());
         *self.latest_sequence.write() = sequence;
 
@@ -997,5 +1008,52 @@ mod tests {
         assert_eq!(retrieved.outcome, "denied");
         assert!(retrieved.verify_hash());
         assert!(ledger.verify_integrity().is_ok());
+    }
+
+    /// Regression test (TODO.md Platform review remediation): concurrent appends
+    /// must not fork or overwrite the hash-chain head. With the append critical
+    /// section, the chain stays contiguous and verifiable.
+    #[test]
+    fn test_concurrent_append_preserves_chain() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let dir = tempdir().unwrap();
+        let ledger = Arc::new(AuditLedger::open(dir.path()).unwrap());
+
+        let threads = 8;
+        let per_thread = 200;
+        let mut handles = Vec::new();
+        for t in 0..threads {
+            let ledger = Arc::clone(&ledger);
+            handles.push(thread::spawn(move || {
+                for i in 0..per_thread {
+                    ledger
+                        .append(
+                            format!("researcher_{t}"),
+                            "eeg_raw".to_string(),
+                            "read".to_string(),
+                            None,
+                            None,
+                            None,
+                            format!("success_{t}_{i}"),
+                        )
+                        .unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let expected = (threads * per_thread) as u64;
+        assert_eq!(*ledger.latest_sequence.read(), expected);
+        assert!(ledger.verify_integrity().is_ok());
+
+        // Durability + integrity must survive a reopen (chain head persisted).
+        drop(ledger);
+        let reopened = AuditLedger::open(dir.path()).unwrap();
+        assert_eq!(*reopened.latest_sequence.read(), expected);
+        assert!(reopened.verify_integrity().is_ok());
     }
 }

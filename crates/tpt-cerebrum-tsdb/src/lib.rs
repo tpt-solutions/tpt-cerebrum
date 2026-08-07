@@ -43,6 +43,8 @@ pub enum TsdbError {
     ChunkNotFound(String),
     #[error("Invalid time range: {0}")]
     InvalidTimeRange(String),
+    #[error("Invalid argument: {0}")]
+    InvalidArgument(String),
     #[error("Compression error: {0}")]
     CompressionError(String),
     #[error("Serialization error: {0}")]
@@ -354,8 +356,20 @@ impl TimeSeriesDb {
         // Check if we should flush based on chunk duration
         let elapsed = Utc::now().signed_duration_since(chunk_buffer.start_time).num_milliseconds() as u64;
         if elapsed >= self.config.chunk_duration_ms {
+            let subject_id = chunk_buffer.subject_id.clone();
+            let session_id = chunk_buffer.session_id.clone();
             drop(buffer);
             self.flush_chunk()?;
+            // Start a fresh chunk so the write session survives the flush and
+            // subsequent samples keep landing in the same subject/session.
+            let mut buffer = self.write_buffer.lock();
+            *buffer = Some(ChunkBuffer {
+                subject_id,
+                session_id,
+                start_time: Utc::now(),
+                channel_buffers: AHashMap::new(),
+                sample_count: 0,
+            });
         }
 
         Ok(())
@@ -371,7 +385,6 @@ impl TimeSeriesDb {
         }
 
         let chunk_id = Uuid::new_v4().to_string();
-        let end_time = Utc::now();
 
         // Build channel data with compression
         let mut channel_data = Vec::new();
@@ -410,6 +423,16 @@ impl TimeSeriesDb {
             all_values.extend(ch_buffer.values);
         }
 
+        // Bound the chunk's recorded time range by the *data* it actually
+        // contains (min/max sample timestamp), not the wall-clock flush time.
+        // Streaming timestamps track wall-clock closely, but anchoring to the
+        // sample range keeps the chunk-level overlap test correct even when
+        // samples carry timestamps ahead of the flush instant.
+        let data_start_ns = all_timestamps.iter().cloned().min().unwrap_or(0);
+        let data_end_ns = all_timestamps.iter().cloned().max().unwrap_or(0);
+        let start_time = DateTime::<Utc>::from_timestamp_nanos(data_start_ns);
+        let end_time = DateTime::<Utc>::from_timestamp_nanos(data_end_ns);
+
         // Compute overall checksum
         let mut hasher = Blake3Hasher::new();
         for ts in &all_timestamps {
@@ -424,7 +447,7 @@ impl TimeSeriesDb {
             chunk_id: chunk_id.clone(),
             subject_id: chunk_buffer.subject_id.clone(),
             session_id: chunk_buffer.session_id.clone(),
-            start_time: chunk_buffer.start_time,
+            start_time,
             end_time,
             sample_count: chunk_buffer.sample_count,
             channels: channel_data,
@@ -444,7 +467,7 @@ impl TimeSeriesDb {
             chunk_id: chunk_id.clone(),
             subject_id: chunk_buffer.subject_id.clone(),
             session_id: chunk_buffer.session_id.clone(),
-            start_time: chunk_buffer.start_time,
+            start_time,
             end_time,
             sample_count: chunk_buffer.sample_count,
             channel_ids: chunk.channels.iter().map(|c| c.channel_id.clone()).collect(),
@@ -640,6 +663,13 @@ impl TimeSeriesDb {
     ) -> Result<(Vec<i64>, Vec<f32>)> {
         if timestamps.is_empty() {
             return Ok((Vec::new(), Vec::new()));
+        }
+
+        if window_ms == 0 {
+            return Err(TsdbError::InvalidArgument(
+                "window_ms must be greater than 0".to_string(),
+            )
+            .into());
         }
 
         let window_ns = window_ms * 1_000_000;
@@ -1035,7 +1065,10 @@ mod tests {
         // Write data
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
-        let timestamps: Vec<i64> = (0..1000).map(|i| i * 1_000_000).collect(); // 1ms intervals
+        // Anchor sample timestamps near "now" so they fall inside the
+        // now-based query window (epoch-relative timestamps would never match).
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let timestamps: Vec<i64> = (0..1000).map(|i| base_ns + i * 1_000_000).collect(); // 1ms intervals
         let values1: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.1).sin() * 50.0).collect();
         let values2: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.05).cos() * 30.0).collect();
 
@@ -1081,7 +1114,9 @@ mod tests {
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
-        let timestamps: Vec<i64> = (0..100).map(|i| i * 1_000_000).collect();
+        // Anchor sample timestamps near "now" so they fall inside the query window.
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let timestamps: Vec<i64> = (0..100).map(|i| base_ns + i * 1_000_000).collect();
         let values: Vec<f32> = (0..100).map(|i| i as f32).collect();
 
         session.write("ch1", &timestamps, &values).unwrap();
@@ -1123,8 +1158,9 @@ mod tests {
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
-        // 2 seconds of data at 1000Hz
-        let timestamps: Vec<i64> = (0..2000).map(|i| i * 1_000_000).collect();
+        // 2 seconds of data at 1000Hz, anchored near "now" for the query window.
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let timestamps: Vec<i64> = (0..2000).map(|i| base_ns + i * 1_000_000).collect();
         let values: Vec<f32> = (0..2000).map(|i| (i as f32 * 0.01).sin() * 50.0).collect();
 
         session.write("ch1", &timestamps, &values).unwrap();
@@ -1301,5 +1337,89 @@ mod tests {
             actual_sum += vals.iter().map(|v| *v as f64).sum::<f64>();
         }
         assert!((actual_sum - expected_sum).abs() < 1.0, "round-trip value mismatch");
+    }
+
+    /// Regression test (TODO.md Platform review remediation): a duration-triggered
+    /// flush must not kill the active write session. Samples written after the
+    /// flush must still land in the same subject/session and be queryable.
+    #[tokio::test]
+    async fn test_write_session_survives_duration_flush() {
+        let dir = tempdir().unwrap();
+        let config = TsdbConfig {
+            data_dir: dir.path().to_path_buf(),
+            chunk_duration_ms: 100,
+            ..Default::default()
+        };
+        let db = TimeSeriesDb::new(config).await.unwrap();
+        db.register_channel(ChannelMetadata {
+            id: "ch0".to_string(),
+            name: "Channel 0".to_string(),
+            unit: "uV".to_string(),
+            sample_rate: 1000.0,
+            channel_type: ChannelType::Eeg,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let session = db.start_write("subj".to_string(), "sess".to_string()).unwrap();
+
+        // First burst, then wait past the 100ms chunk window to force a flush,
+        // then a second burst that must still be written to the same session.
+        let mut t = base_ns;
+        for s in 0..10 {
+            session.write("ch0", &[t], &[s as f32]).unwrap();
+            t += 1_000_000;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        for s in 10..20 {
+            session.write("ch0", &[t], &[s as f32]).unwrap();
+            t += 1_000_000;
+        }
+        session.commit().unwrap();
+
+        let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
+        let end = DateTime::<Utc>::from_timestamp_nanos(t + 1_000_000);
+        let result = db
+            .query("subj", "sess", &["ch0".to_string()], start, end, true)
+            .await
+            .unwrap();
+        let (_, vals) = &result.channels["ch0"];
+        assert_eq!(vals.len(), 20, "all 20 samples must survive the mid-session flush");
+    }
+
+    /// Regression test (TODO.md Platform review remediation): a zero aggregation
+    /// window must return a `TsdbError` instead of panicking on integer division.
+    #[tokio::test]
+    async fn test_aggregate_rejects_zero_window() {
+        let dir = tempdir().unwrap();
+        let config = TsdbConfig {
+            data_dir: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        let db = TimeSeriesDb::new(config).await.unwrap();
+        db.register_channel(ChannelMetadata {
+            id: "ch0".to_string(),
+            name: "Channel 0".to_string(),
+            unit: "uV".to_string(),
+            sample_rate: 1000.0,
+            channel_type: ChannelType::Eeg,
+            ..Default::default()
+        })
+        .unwrap();
+
+        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let session = db.start_write("subj".to_string(), "sess".to_string()).unwrap();
+        session
+            .write("ch0", &[base_ns, base_ns + 1_000_000], &[1.0f32, 2.0f32])
+            .unwrap();
+        session.commit().unwrap();
+
+        let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
+        let end = DateTime::<Utc>::from_timestamp_nanos(base_ns + 2_000_000);
+        let result = db
+            .query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0)
+            .await;
+        assert!(result.is_err(), "zero window_ms must error, not panic");
     }
 }

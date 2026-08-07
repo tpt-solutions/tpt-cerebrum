@@ -75,7 +75,12 @@ pub fn graph_diffusion(adj: &CsMat<f32>, cfg: &DiffusionConfig) -> DiffusionOutp
             for j in 0..n {
                 inflow += p[j][i] * c[j];
             }
-            next[i] = c[i] * (1.0 - cfg.clearance_rate * cfg.dt)
+            // Standard graph-diffusion discretization: burden diffuses *in*
+            // from neighbours and *out* of the node (proportional to its own
+            // burden), plus linear clearance. The outflow term is required for
+            // mass conservation and numerical stability — without it the
+            // spectral radius of the update exceeds 1 and burdens diverge.
+            next[i] = c[i] * (1.0 - cfg.clearance_rate * cfg.dt - cfg.diffusion_rate * cfg.dt)
                 + cfg.diffusion_rate * cfg.dt * inflow;
         }
         // Pinned continuous sources.

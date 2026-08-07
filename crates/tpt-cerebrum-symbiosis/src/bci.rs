@@ -46,9 +46,11 @@ impl RidgeDecoder {
                     xty[(i, d)] += xi * kinematics[[s, d]];
                 }
             }
-            for j in 0..c {
-                xtx[(c, j)] += neural[[s, j]];
-            }
+            // The bias-row (column `c`) normal-equation sums are already
+            // accumulated by the inner `i` loop above (`xtx[(c, i)] += xi`),
+            // so the ones on the diagonal are the only remaining term here.
+            // (Accumulating `neural[s, j]` again would double-count the bias
+            // row and corrupt the ridge solution.)
             xtx[(c, c)] += 1.0;
             for d in 0..dim {
                 xty[(c, d)] += kinematics[[s, d]];

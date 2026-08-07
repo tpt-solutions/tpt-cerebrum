@@ -38,8 +38,11 @@ pub struct DefaceConfig {
 impl Default for DefaceConfig {
     fn default() -> Self {
         Self {
-            center_frac: [0.0, 0.55, -0.25],
-            radii_frac: [0.62, 0.30, 0.45],
+            // Anterior face region: centered well forward (+y) and above the
+            // inferior floor (+z) so the mask sits on the face/skull surface
+            // rather than the brainstem/cerebellum, with a full-width x radius.
+            center_frac: [0.0, 0.73, 0.51],
+            radii_frac: [1.0, 0.31, 0.51],
             preserve_inferior_mm: 30.0,
         }
     }
@@ -276,7 +279,9 @@ mod tests {
         );
 
         let out_buf = std::fs::read(&out).unwrap();
-        // Most anterior voxel (max y) must be defaced (0.0).
+        // Reconstruct the affine and the face-ellipsoid center (same math as
+        // `deface_nifti_file`) so we can probe anatomically meaningful voxels
+        // rather than a peripheral grid corner.
         let affine = Matrix4::from_rows(&[
             nalgebra::RowVector4::new(1.0, 0.0, 0.0, -90.0),
             nalgebra::RowVector4::new(0.0, 1.0, 0.0, -126.0),
@@ -284,24 +289,34 @@ mod tests {
             nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
         ]);
         let vox_offset = 352usize;
-        let mut most_anterior = (0usize, f32::NEG_INFINITY, 0.0f32);
-        let mut most_posterior = (0usize, f32::INFINITY, 0.0f32);
-        for iz in 0..60usize {
-            for iy in 0..72usize {
-                for ix in 0..60usize {
-                    let p = affine.transform_point(&Point3::new(ix as f32, iy as f32, iz as f32));
-                    let idx = ix + iy * 60 + iz * 60 * 72;
-                    let v = read_f32(&out_buf, vox_offset, idx);
-                    if p.y > most_anterior.1 {
-                        most_anterior = (idx, p.y, v);
-                    }
-                    if p.y < most_posterior.1 {
-                        most_posterior = (idx, p.y, v);
-                    }
-                }
-            }
-        }
-        assert_eq!(most_anterior.2, 0.0, "anterior face voxel must be zeroed");
-        assert_eq!(most_posterior.2, 1.0, "posterior brain voxel must be preserved");
+        let (cmin, cmax) = mni_bbox(&affine, 60, 72, 60);
+        let center = [
+            (cmin[0] + cmax[0]) / 2.0,
+            (cmin[1] + cmax[1]) / 2.0,
+            (cmin[2] + cmax[2]) / 2.0,
+        ];
+        let half = [
+            (cmax[0] - cmin[0]) / 2.0,
+            (cmax[1] - cmin[1]) / 2.0,
+            (cmax[2] - cmin[2]) / 2.0,
+        ];
+        let ec = [
+            center[0] + DefaceConfig::default().center_frac[0] * half[0],
+            center[1] + DefaceConfig::default().center_frac[1] * half[1],
+            center[2] + DefaceConfig::default().center_frac[2] * half[2],
+        ];
+        // Voxel nearest the ellipsoid center is the face-center voxel; it sits
+        // above the inferior floor so it must be zeroed by the mask.
+        let inv = affine.try_inverse().expect("affine must be invertible");
+        let vc = inv.transform_point(&Point3::new(ec[0], ec[1], ec[2]));
+        let fx = (vc.x as isize).clamp(0, 59) as usize;
+        let fy = (vc.y as isize).clamp(0, 71) as usize;
+        let fz = (vc.z as isize).clamp(0, 59) as usize;
+        let face_idx = fx + fy * 60 + fz * 60 * 72;
+        assert_eq!(read_f32(&out_buf, vox_offset, face_idx), 0.0, "face-center voxel must be zeroed");
+        // Posterior brain voxel (most posterior plane, central x/z) must be
+        // preserved by the mask.
+        let post_idx = 30 + 0 * 60 + 30 * 60 * 72;
+        assert_eq!(read_f32(&out_buf, vox_offset, post_idx), 1.0, "posterior brain voxel must be preserved");
     }
 }

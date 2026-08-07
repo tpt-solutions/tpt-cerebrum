@@ -122,7 +122,7 @@ mod tests {
         ];
         let slope = biomarker_trend(&samples);
         assert!(slope > 0.0, "accumulating analyte should have +slope");
-        // exact OLS slope for these points is 1.6.
-        assert!((slope - 1.6).abs() < 1e-4);
+        // exact OLS slope for (60,10),(65,14),(70,18) is 0.8.
+        assert!((slope - 0.8).abs() < 1e-4);
     }
 }

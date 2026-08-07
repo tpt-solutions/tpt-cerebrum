@@ -93,25 +93,10 @@ jobs:
       
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      
-      - name: Build connectome-store
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: deploy/Dockerfile.connectome-store
-          push: false
-          load: true
-          tags: tpt-cerebrum/connectome-store:test
-      
-      - name: Build tsdb
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: deploy/Dockerfile.tsdb
-          push: false
-          load: true
-          tags: tpt-cerebrum/tsdb:test
-      
+
+      # The connectome-store and tsdb engines are in-process libraries embedded
+      # in the API binary (not standalone services), so only the API and
+      # frontend images are built.
       - name: Build api
         uses: docker/build-push-action@v5
         with:

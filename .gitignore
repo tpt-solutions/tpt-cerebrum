@@ -37,3 +37,18 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Ad-hoc build/debug output dumps
+/build*.txt
+/api_*.txt
+/*_sync.txt
+/*_probe.txt
+/*_test.txt
+/*_check.txt
+/*_build.txt
+/*_bg.txt
+/*_log.txt
+/check_log.txt
+# General catch-all for stray root-level *.txt dumps dropped by ad-hoc scripts
+/*_dump.txt
+/*.out.txt

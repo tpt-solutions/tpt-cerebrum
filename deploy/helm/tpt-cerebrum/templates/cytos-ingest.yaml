@@ -92,7 +92,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: {{ .Values.connectomeStore.persistence.size }}
+      storage: {{ .Values.ingest.persistence.size }}
   storageClassName: {{ .Values.global.storageClass | quote }}
 ---
 apiVersion: v1

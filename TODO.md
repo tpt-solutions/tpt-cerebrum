@@ -473,3 +473,56 @@ deployable runbooks / ADR addenda (the only honest completion given the Descopin
 execution, real-subject data onboarding, fitting the pathology/BCI models to real data, CUDA GPU
 offload, and the full `tpt-soma` server — all gated on the external dependencies called out in
 the Descoping table, exactly as the Phase 4 prep plan scoped.
+
+---
+
+## Platform review remediation (2026-08-07)
+
+A full bugs/TODOs/missing-features/adoption review found that despite the workspace compiling
+and testing green, the platform cannot actually be run or deployed: there are zero `[[bin]]`
+targets anywhere in the repo, so `deploy/Dockerfile.api`/`Dockerfile.connectome-store`/
+`Dockerfile.tsdb` all build binaries that don't exist. See
+`.kilo/plans/1785921359931-platform-review-remediation.md` for the prior pass (mostly resolved)
+and this session's findings for the rest. Tracked here as the live checklist for the remediation
+in progress.
+
+### Repo hygiene
+- [x] Delete stray root `*.txt` build/test log files (`check_log.txt`, `e2e_test.txt`,
+  `test_compile.txt`, `tsdb_test.txt`, `vol_test.txt`, `ws_check.txt`, `ws_test.txt`,
+  `ws_test_bg.txt`, `zk_build.txt`)
+- [x] Fix `.gitignore` patterns to actually match this class of ad-hoc log file going forward
+- [ ] Review/commit the 11 files already modified in the working tree (DICOM defacing region,
+  DSP filter taps, ridge-regression bias, tsdb query-window timestamps) — verified correct,
+  predates this remediation pass
+
+### Make the platform actually runnable (highest priority — blocks everything else below)
+- [x] `crates/tpt-cerebrum-api/src/main.rs` + `[[bin]]` target: init `tracing_subscriber`, load
+  `ApiConfig` from env, construct `AppState` (per `AppState::new` at `lib.rs:86`), call the existing `serve()` at `lib.rs:2400`
+- [x] Remove `deploy/Dockerfile.connectome-store`, `deploy/Dockerfile.tsdb`, and their
+   `docker-compose.yml`/Helm template entries — these crates are in-process libraries already
+   embedded in `tpt-cerebrum-api`, not standalone gRPC services
+- [x] Update `.github/workflows/ci.yml`'s `docker` job to only build `api` + `frontend` images
+- [x] Update `docker-compose.yml` service references (`connectome-store:50051`, `tsdb:50052`) to
+   point at the consolidated `api` service (plus a `postgres` service the API requires)
+
+### Correctness fixes
+- [x] `tpt-cerebrum-audit/src/lib.rs` `append()` (`:223-264`): collapse prev-hash read + sequence
+   increment + insert into one critical section; add concurrent-append regression test
+- [x] `tpt-cerebrum-tsdb/src/lib.rs` `write_samples_internal`/`flush_chunk` (`:354-367`): start a
+   fresh `ChunkBuffer` after a duration-triggered flush instead of leaving the session dead; add
+   regression test spanning >1 `chunk_duration_ms`
+- [x] `tpt-cerebrum-tsdb/src/lib.rs` `query_aggregate`/`aggregate_window` (`:654`/`:811`):
+   validate `window_ms > 0`, return `TsdbError` instead of panicking
+
+### Adoption materials
+- [x] Root `README.md`: what the platform is, architecture at a glance, quickstart
+- [x] `CONTRIBUTING.md`: build/test/lint commands, PR expectations
+- [x] Runnable end-to-end example (issue token → ingest → query → connectome metric): `examples/e2e_smoke.sh`
+- [x] One-command demo / seed-data profile for `docker-compose.yml` (`demo` profile + `deploy/seed/seed.sh`)
+- [x] `frontend/README.md`: dev setup, `/api` proxy target, backend dependency
+
+### Documented future suggestions (not scheduled)
+- [x] `docs/roadmap-suggestions.md`: OpenAPI + client SDKs, structured data export (BIDS/CSV/
+   Parquet), async job queue for long-running work, model/pipeline versioning metadata, RBAC role
+   hierarchy, real `/metrics` pipeline, `/zk/prove` + `/zk/verify` API exposure, persisted
+   capability-token revocation

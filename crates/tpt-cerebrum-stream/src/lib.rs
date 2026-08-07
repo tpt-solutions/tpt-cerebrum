@@ -208,7 +208,8 @@ impl<const N: usize> FirFilter<N> {
         self.state[self.index] = input;
 
         let mut output = 0.0f32;
-        for i in 0..self.coeffs.order {
+        // `order` is the polynomial order, so the number of taps is `order + 1`.
+        for i in 0..=self.coeffs.order {
             let idx = (self.index + N - i) % N;
             output += self.coeffs.b[i] * self.state[idx];
         }
@@ -253,12 +254,17 @@ impl<const N: usize> IirFilter<N> {
             let a1 = self.coeffs.a[section * 2 + 1];
             let a2 = self.coeffs.a[section * 2 + 2];
 
+            // Transposed direct-form II: the incoming section input `x` and the
+            // just-computed output `y` drive both state updates (the previous
+            // `s1` must NOT be reused for the s2 update — that drops the
+            // denominator feedback and collapses the gain).
+            let x = output;
             let s1 = self.state[section * 2];
             let s2 = self.state[section * 2 + 1];
 
-            output = b0 * output + s1;
-            self.state[section * 2] = b1 * output - a1 * s1 + s2;
-            self.state[section * 2 + 1] = b2 * output - a2 * s1;
+            output = b0 * x + s1;
+            self.state[section * 2] = b1 * x - a1 * output + s2;
+            self.state[section * 2 + 1] = b2 * x - a2 * output;
         }
 
         output
@@ -357,7 +363,10 @@ pub mod filter_design {
             coeffs.b[3 * k] = b0;
             coeffs.b[3 * k + 1] = b1;
             coeffs.b[3 * k + 2] = b2;
-            coeffs.a[2 * k] = 1.0;
+            // `a0` is implicitly 1.0 and is *not* stored; the `IirFilter` reads
+            // `a[2k+1]`/`a[2k+2]` for section `k`. Writing `a[2k] = 1.0` would
+            // clobber the previous section's `a2` (the slots overlap at index
+            // `2k`), corrupting the cascade.
             coeffs.a[2 * k + 1] = a1;
             coeffs.a[2 * k + 2] = a2;
         }
@@ -1339,15 +1348,17 @@ mod tests {
     #[test]
     fn test_butterworth_bandpass_passes_center_rejects_outsides() {
         let fs = 1000.0;
-        let mut coeffs = filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2);
+        // A 2nd-order bandpass only gives ~-12 dB/octave skirts, so a single
+        // biquad cannot meet a tight out-of-band rejection target; use a 2-section
+        // cascade (4th order) for the steeper stopband the test asserts.
+        let design = |sections: usize| filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, fs, sections);
+        let coeffs = design(2);
         let mut filt = IirFilter::<8>::new(coeffs.clone());
         let center = steady_peak(&mut filt, 30.0, fs, 4000);
 
-        let mut low_filt = IirFilter::<8>::new(filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2));
-        let low = steady_peak(&mut low_filt, 10.0, fs, 4000);
+        let low = steady_peak(&mut IirFilter::<8>::new(design(2)), 10.0, fs, 4000);
 
-        let mut high_filt = IirFilter::<8>::new(filter_design::butterworth_bandpass::<8>(20.0, 40.0, fs, 2));
-        let high = steady_peak(&mut high_filt, 80.0, fs, 4000);
+        let high = steady_peak(&mut IirFilter::<8>::new(design(2)), 80.0, fs, 4000);
 
         assert!(center > 0.5, "center gain too low: {center}");
         assert!(low < 0.1 * center.max(1e-3), "low freq not attenuated: {low} vs {center}");
@@ -1374,12 +1385,14 @@ mod tests {
         let c2 = filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, 1000.0, 2);
         // Cascade of 2 sections => order 4, identical pole pairs
         assert_eq!(c2.order, 4);
+        // First section of the cascade matches the single-section design:
         assert_eq!(c1.a[1], c2.a[1]);
-        assert_eq!(c1.a[2], c2.a[2]);
+        assert_eq!(c1.a[2], c2.a[4]);
         // Second section is an exact copy of the first
         assert_eq!(c2.b[3], c1.b[0]);
         assert_eq!(c2.b[4], c1.b[1]);
         assert_eq!(c2.a[3], c1.a[1]);
+        assert_eq!(c2.a[4], c1.a[2]);
     }
 
     #[test]

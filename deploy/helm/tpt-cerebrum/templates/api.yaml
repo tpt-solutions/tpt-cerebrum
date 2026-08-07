@@ -49,10 +49,12 @@ spec:
           env:
             - name: API_ADDR
               value: {{ .Values.api.env.API_ADDR | quote }}
-            - name: CONNECTOME_STORE_ADDR
-              value: {{ .Values.api.env.CONNECTOME_STORE_ADDR | quote }}
-            - name: TSDB_ADDR
-              value: {{ .Values.api.env.TSDB_ADDR | quote }}
+            - name: DATABASE_URL
+              value: {{ .Values.api.env.DATABASE_URL | quote }}
+            - name: AUDIT_DATA_DIR
+              value: {{ .Values.api.env.AUDIT_DATA_DIR | quote }}
+            - name: TSDB_DATA_DIR
+              value: {{ .Values.api.env.TSDB_DATA_DIR | quote }}
             - name: MINIO_ENDPOINT
               value: {{ .Values.api.env.MINIO_ENDPOINT | quote }}
             - name: MINIO_ACCESS_KEY
@@ -66,6 +68,9 @@ spec:
               value: {{ .Values.api.env.MINIO_BUCKET | quote }}
             - name: RUST_LOG
               value: {{ .Values.api.env.RUST_LOG | quote }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
           livenessProbe:
@@ -80,6 +85,25 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "tpt-cerebrum.fullname" . }}-api
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "tpt-cerebrum.fullname" . }}-api
+  labels:
+    {{- include "tpt-cerebrum.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.api.persistence.size }}
+  storageClassName: {{ .Values.global.storageClass | quote }}
 ---
 {{- if .Values.api.ingress.enabled }}
 apiVersion: networking.k8s.io/v1

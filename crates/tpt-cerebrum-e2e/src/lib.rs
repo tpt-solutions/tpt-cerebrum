@@ -36,8 +36,8 @@ async fn test_full_stack_load_target_scale() {
     // --- Graph + pathology plane ---
     let mut builder = ConnectomeBuilder::new();
     builder.add_desikan_killiany_regions().unwrap();
-    let n = builder.store.region_node_ids().len();
-    let ids = builder.store.region_node_ids();
+    let n = builder.region_node_ids().len();
+    let ids = builder.region_node_ids();
     let mut mat = DMatrix::<f32>::zeros(n, n);
     for i in 0..n {
         for j in (i + 1)..n {

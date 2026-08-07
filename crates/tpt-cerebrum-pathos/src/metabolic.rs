@@ -70,8 +70,9 @@ mod tests {
         suv.insert("A".into(), 1.0f32);
         suv.insert("B".into(), 2.0f32);
         let out = cmrglc_from_suv(&suv, 0.5, 90.0, 0.3);
-        // A is the global mean => norm 0.5 => 0.5*0.3*0.5*0.9 = 0.0675
-        assert!((out["A"] - 0.0675).abs() < 1e-5);
+        // Global mean of {1.0, 2.0} is 1.5, so A's normalized value is
+        // 1.0/1.5 = 0.6667 => 0.6667*0.3*0.5*0.9 = 0.09
+        assert!((out["A"] - 0.09).abs() < 1e-5);
         assert!(out["B"] > out["A"], "higher SUV -> higher CMRglc");
     }
 

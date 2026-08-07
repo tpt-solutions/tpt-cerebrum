@@ -1,6 +1,25 @@
 version: '3.8'
 
 services:
+  # PostgreSQL — relational metadata backing `tpt-cerebrum-core` (subjects,
+  # sessions, cohorts, data-class registry, simulation run metadata, ...).
+  # Required by the API at startup (migrations run on first connect).
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tpt_cerebrum}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tpt_cerebrum}
+      POSTGRES_DB: ${POSTGRES_DB:-tpt_cerebrum}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tpt_cerebrum} -d ${POSTGRES_DB:-tpt_cerebrum}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # S3-compatible object storage (MinIO)
   minio:
     image: minio/minio:latest
@@ -17,50 +36,6 @@ services:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 30s
       timeout: 20s
-      retries: 3
-
-  # Custom connectome graph store
-  connectome-store:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.connectome-store
-    ports:
-      - "50051:50051"  # gRPC
-      - "8081:8081"    # HTTP/REST
-    environment:
-      - CONNECTOME_STORE_DATA_DIR=/data
-      - CONNECTOME_STORE_GRPC_ADDR=0.0.0.0:50051
-      - CONNECTOME_STORE_HTTP_ADDR=0.0.0.0:8081
-      - RUST_LOG=info
-    volumes:
-      - connectome_store_data:/data
-    depends_on:
-      - minio
-    healthcheck:
-      test: ["CMD", "grpc_health_probe", "-addr=localhost:50051"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Custom high-frequency time-series database
-  tsdb:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.tsdb
-    ports:
-      - "50052:50052"  # gRPC
-      - "8082:8082"    # HTTP/REST
-    environment:
-      - TSDB_DATA_DIR=/data
-      - TSDB_GRPC_ADDR=0.0.0.0:50052
-      - TSDB_HTTP_ADDR=0.0.0.0:8082
-      - RUST_LOG=info
-    volumes:
-      - tsdb_data:/data
-    healthcheck:
-      test: ["CMD", "grpc_health_probe", "-addr=localhost:50052"]
-      interval: 30s
-      timeout: 10s
       retries: 3
 
   # Phase 2 (cytos) — containerized Scanpy pipeline.
@@ -82,32 +57,9 @@ services:
     profiles:
       - phase2
 
-  # Phase 2 (cytos) — ingestion worker. Runs the connectome-store image in an
-  # "ingest" mode that calls `CytosModule::ingest_scrnaseq` /
-  # `ingest_spatial_transcriptomics` and writes expression matrices + spatial
-  # coordinates into the relational store (migration 0002_cytos) and the object store.
-  cytosol-ingest:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.connectome-store
-    command: ["/usr/local/bin/cerebrum-ingest", "--watch", "/data"]
-    volumes:
-      - ingest_data:/data
-    environment:
-      - CONNECTOME_STORE_ADDR=connectome-store:50051
-      - MINIO_ENDPOINT=minio:9000
-      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
-      - MINIO_BUCKET=tpt-cerebrum
-      - RUST_LOG=info
-    depends_on:
-      - connectome-store
-      - minio
-      - scanpy
-    profiles:
-      - phase2
-
-  # Core API service
+  # Core API service — the single runnable process. The connectome-store and
+  # tsdb engines are in-process libraries embedded here (not standalone gRPC
+  # services), so the API owns all data-plane responsibilities.
   api:
     build:
       context: ..
@@ -116,17 +68,21 @@ services:
       - "8080:8080"
     environment:
       - API_ADDR=0.0.0.0:8080
-      - CONNECTOME_STORE_ADDR=connectome-store:50051
-      - TSDB_ADDR=tsdb:50052
+      - DATABASE_URL=postgres://${POSTGRES_USER:-tpt_cerebrum}:${POSTGRES_PASSWORD:-tpt_cerebrum}@postgres:5432/${POSTGRES_DB:-tpt_cerebrum}
+      - AUDIT_DATA_DIR=/data/audit.db
+      - TSDB_DATA_DIR=/data/tsdb
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-minioadmin}
       - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-minioadmin}
       - MINIO_BUCKET=tpt-cerebrum
       - RUST_LOG=info
+    volumes:
+      - api_data:/data
     depends_on:
-      - connectome-store
-      - tsdb
-      - minio
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 30s
@@ -147,6 +103,24 @@ services:
       - /app/node_modules
     depends_on:
       - api
+
+  # Seed job — only runs under the `demo` profile. Issues a capability token and
+  # creates a demo subject so a fresh stack has data to show immediately.
+  #   docker compose --profile demo up -d
+  seed:
+    image: curlimages/curl:latest
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      - SEED_API_URL=http://api:8080
+    volumes:
+      - ./seed/seed.sh:/seed.sh:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "chmod +x /seed.sh && /seed.sh"
+    profiles:
+      - demo
 
   # Scheduled audit-ledger integrity check. Polls the API's /audit/integrity
   # endpoint; the endpoint recomputes the Blake3 hash chain and returns non-200
@@ -171,7 +145,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  postgres_data:
   minio_data:
-  connectome_store_data:
-  tsdb_data:
+  api_data:
   ingest_data:

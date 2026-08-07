@@ -211,7 +211,7 @@ impl VolumetricStore {
         let mut contents = Vec::new();
         file.read_to_end(&mut contents).await?;
 
-        let checksum = self.compute_checksum(&contents);
+        let checksum = Self::compute_checksum(&contents);
 
         // Parse metadata from file
         let (shape, voxel_size, affine) = self.parse_metadata(&contents, format, file_path).await?;
@@ -265,7 +265,7 @@ impl VolumetricStore {
         let data = response.body.collect().await?.into_bytes();
 
         // Verify checksum
-        let computed = self.compute_checksum(&data);
+        let computed = Self::compute_checksum(&data);
         if computed != metadata.checksum {
             return Err(VolumetricError::ChecksumMismatch {
                 expected: metadata.checksum,
@@ -343,7 +343,7 @@ impl VolumetricStore {
         new_metadata.format = VolumetricFormat::Zarr;
         // Convert f32 data to bytes for checksum
         let data_bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        new_metadata.checksum = self.compute_checksum(&data_bytes);
+        new_metadata.checksum = Self::compute_checksum(&data_bytes);
 
         self.metadata_index.write().insert(zarr_id.clone(), new_metadata.clone());
         self.persist_metadata(&new_metadata).await?;
@@ -400,8 +400,9 @@ impl VolumetricStore {
         Ok(result)
     }
 
-    /// Compute Blake3 checksum
-    fn compute_checksum(&self, data: &[u8]) -> String {
+    /// Compute Blake3 checksum of raw bytes. Associated (not `&self`) because it
+    /// depends only on the data, so it is usable without a network-backed store.
+    pub fn compute_checksum(data: &[u8]) -> String {
         let mut hasher = Blake3Hasher::new();
         hasher.update(data);
         hex::encode(hasher.finalize().as_bytes())
@@ -667,16 +668,10 @@ mod tests {
 
     #[test]
     fn test_checksum() {
-        let config = VolumetricConfig::default();
-        let store = VolumetricStore {
-            config,
-            s3_client: todo!(),
-            object_store: todo!(),
-            metadata_index: RwLock::new(HashMap::new()),
-        };
-
+        // `compute_checksum` is an associated function with no network/store
+        // dependency, so it can be exercised without building a live store.
         let data = b"test data";
-        let checksum = store.compute_checksum(data);
+        let checksum = VolumetricStore::compute_checksum(data);
         assert_eq!(checksum.len(), 64); // Blake3 produces 32 bytes = 64 hex chars
     }
 
