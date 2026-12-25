@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Translational pathology models (Phase 4)"
+readme = "README.md"
+keywords = ["neurodegeneration", "neuro-oncology", "pet-imaging", "biomarkers", "neuroscience"]
+categories = ["science::neuroscience", "science"]
 
 [dependencies]
 thiserror = { workspace = true }

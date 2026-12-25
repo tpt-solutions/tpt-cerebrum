@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Behavioral tracking & psychometrics (Phase 3)"
+readme = "README.md"
+keywords = ["behavior", "psychometrics", "decoding", "drift-diffusion", "deeplabcut"]
+categories = ["science::neuroscience", "mathematics"]
 
 [dependencies]
 thiserror = { workspace = true }

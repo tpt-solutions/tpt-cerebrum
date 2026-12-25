@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Macro-scale connectomics and network topology (Phase 1)"
+readme = "README.md"
+keywords = ["tractography", "connectomics", "fmri", "connectivity", "graph-theory"]
+categories = ["science::neuroscience", "mathematics"]
 
 [dependencies]
 thiserror = { workspace = true }

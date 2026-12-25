@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Zero-knowledge proof system for cognitive data (parallel R&D track)"
+readme = "README.md"
+keywords = ["zk-snark", "groth16", "zero-knowledge", "arkworks", "graph-metrics"]
+categories = ["cryptography", "science::neuroscience"]
 
 [dependencies]
 thiserror = { workspace = true }

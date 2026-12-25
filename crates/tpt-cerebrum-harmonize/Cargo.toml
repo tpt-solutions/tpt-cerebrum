@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "Deterministic gene-symbol and cell-type harmonization for cross-dataset single-cell and spatial data"
+readme = "README.md"
+keywords = ["gene-symbols", "cell-ontology", "harmonization", "single-cell", "normalization"]
+categories = ["science::bioinformatics::genomics", "science::neuroscience"]
 repository.workspace = true
 
 [dependencies]

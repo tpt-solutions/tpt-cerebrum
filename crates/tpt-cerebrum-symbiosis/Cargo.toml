@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Neurotechnology & BCI (Phase 4)"
+readme = "README.md"
+keywords = ["bci", "neuroprosthetics", "neuromodulation", "tdcs", "decoding"]
+categories = ["science::neuroscience", "simulation"]
 
 [dependencies]
 thiserror = { workspace = true }

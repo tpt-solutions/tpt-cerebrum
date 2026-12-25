@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to `tpt-cerebrum-api` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crate follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is `0.x`, minor releases may contain breaking changes.
+
+## [Unreleased]
+
+No release has been tagged yet. Entries below describe the crate's state on `master`.
+
+### Added
+
+- Axum router (`create_router`) covering health, auth, subjects, sessions, cohorts, connectome, electrophysiology, cytology, volumetric, time-series, data-class, audit, capability, federation and soma endpoints, plus `/metrics`.
+- `ApiConfig`, `AppState` and `ApiError` types.
+- Capability-token authentication and audit logging middleware.
+- `tpt-cerebrum-api` binary that constructs every domain module from environment variables and serves the router.
+
+### Changed
+
+- Storage correctness fixes and a consolidated deployment path, so the API process is the single runnable service (most recent platform commit).
+- Spike-sorting endpoint wired to `tpt-cerebrum-chronos`; time-series sync issues in the backing store fixed.
+- Federation and soma endpoints added in Phase 4 preparation work.

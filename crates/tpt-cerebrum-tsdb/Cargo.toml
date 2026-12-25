@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Custom high-frequency time-series engine for electrophysiology"
+readme = "README.md"
+keywords = ["time-series", "electrophysiology", "columnar", "compression", "ephys"]
+categories = ["database", "science::neuroscience"]
 
 [dependencies]
 thiserror = { workspace = true }

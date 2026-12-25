@@ -3,6 +3,9 @@ name = "tpt-cerebrum-capability"
 version = "0.1.0"
 edition = "2021"
 description = "Custom capability-token cryptosystem for tpt-cerebrum"
+readme = "README.md"
+keywords = ["capability-token", "ed25519", "access-control", "attenuation", "revocation"]
+categories = ["cryptography", "authentication"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tpt-solutions/tpt-cerebrum"
 

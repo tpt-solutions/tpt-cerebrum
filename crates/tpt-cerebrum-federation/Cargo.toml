@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Federated audit-ledger reconciliation for tpt-cerebrum"
+readme = "README.md"
+keywords = ["federated", "audit-ledger", "reconciliation", "weight-exchange", "neuroscience"]
+categories = ["cryptography", "science::neuroscience"]
 
 [dependencies]
 anyhow = { workspace = true }

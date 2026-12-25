@@ -4,7 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description.workspace = true
+description = "End-to-end integration tests for the tpt-cerebrum Phase 1 data pipeline (test-only crate)"
+readme = "README.md"
+keywords = ["integration-test", "end-to-end", "pipeline", "neuroscience", "testing"]
+categories = ["development-tools::testing", "science::neuroscience"]
 repository.workspace = true
 
 [dependencies]

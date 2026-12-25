@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Cellular, molecular & spatial biology (Phase 2)"
+readme = "README.md"
+keywords = ["single-cell", "spatial-omics", "scrna-seq", "anndata", "bioinformatics"]
+categories = ["science::bioinformatics::genomics", "science::neuroscience"]
 
 [features]
 # Real `.h5ad` / 10x `.h5` parsing requires a system HDF5 install. It is gated

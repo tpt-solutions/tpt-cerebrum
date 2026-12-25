@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Biophysical simulation & theoretical models (Phase 3)"
+readme = "README.md"
+keywords = ["neural-simulation", "hodgkin-huxley", "izhikevich", "neural-mass", "reinforcement"]
+categories = ["science::neuroscience", "simulation"]
 
 [dependencies]
 thiserror = { workspace = true }

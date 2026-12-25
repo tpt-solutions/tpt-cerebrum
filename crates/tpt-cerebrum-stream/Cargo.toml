@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "no_std, zero-allocation real-time parser for BCI/EEG/ECoG/Neuropixels streams"
+readme = "README.md"
+keywords = ["no-std", "embedded", "bci", "eeg", "neuropixels"]
+categories = ["no-std", "embedded", "science::neuroscience"]
 
 [dependencies]
 thiserror = { workspace = true }

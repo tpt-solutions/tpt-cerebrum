@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "NIfTI/DICOM/MINC parser with metadata extraction and MNI152 normalization"
+readme = "README.md"
+keywords = ["nifti", "dicom", "minc", "neuroimaging", "mni152"]
+categories = ["science::neuroscience", "parser-implementations"]
 
 [dependencies]
 thiserror = { workspace = true }

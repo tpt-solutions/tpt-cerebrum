@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Shared data-access layer over connectome-store, tsdb, and volumetric stores"
+readme = "README.md"
+keywords = ["neuroscience", "postgres", "data-access", "connectome", "timeseries"]
+categories = ["database", "science::neuroscience"]
 
 [dependencies]
 thiserror = { workspace = true }

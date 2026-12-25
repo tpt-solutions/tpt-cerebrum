@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Unified API layer for tpt-cerebrum (Phase 1+)"
+readme = "README.md"
+keywords = ["neuroscience", "http-api", "axum", "rest-api", "bci"]
+categories = ["web-programming::http-server", "science::neuroscience"]
 
 [dependencies]
 thiserror = { workspace = true }

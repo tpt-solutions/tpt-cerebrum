@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Custom sparse-graph engine for connectome data"
+readme = "README.md"
+keywords = ["connectome", "graph-database", "sparse-graph", "neuroscience", "graph-theory"]
+categories = ["science::neuroscience", "database", "data-structures"]
 
 [dependencies]
 # Workspace dependencies

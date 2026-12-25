@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "Electrophysiology and temporal dynamics (Phase 1)"
+readme = "README.md"
+keywords = ["electrophysiology", "spike-sorting", "lfp", "erp", "neuroscience"]
+categories = ["science::neuroscience", "mathematics"]
 
 [dependencies]
 thiserror = { workspace = true }

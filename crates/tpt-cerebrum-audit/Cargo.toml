@@ -3,6 +3,9 @@ name = "tpt-cerebrum-audit"
 version = "0.1.0"
 edition = "2021"
 description = "Append-only hash-chained audit ledger for tpt-cerebrum"
+readme = "README.md"
+keywords = ["audit-log", "hash-chain", "append-only", "compliance", "tamper-evident"]
+categories = ["cryptography", "database"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tpt-solutions/tpt-cerebrum"
 

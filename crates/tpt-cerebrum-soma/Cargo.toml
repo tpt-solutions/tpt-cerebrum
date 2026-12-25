@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "tpt-soma interop client surface for tpt-cerebrum (Phase 4 federation prep)"
+readme = "README.md"
+keywords = ["interop", "capability-token", "federation", "http-client", "neuroscience"]
+categories = ["network-programming", "science::neuroscience"]
 
 [dependencies]
 anyhow = { workspace = true }

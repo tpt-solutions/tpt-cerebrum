@@ -6,6 +6,9 @@ license = { workspace = true }
 authors = { workspace = true }
 repository = { workspace = true }
 description = "S3/Zarr wrapper for volumetric neuroimaging data"
+readme = "README.md"
+keywords = ["zarr", "s3", "neuroimaging", "object-storage", "nifti"]
+categories = ["science::neuroscience", "filesystem"]
 
 [dependencies]
 thiserror = { workspace = true }
