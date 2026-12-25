@@ -83,10 +83,9 @@ pub enum SortingBackend {
     Cpu,
     /// Data-parallel CPU execution over the detected-waveform batch.
     CpuParallel,
-    /// CUDA execution via the sibling `tpt-gpu` runtime. Requires the `gpu`
-    /// cargo feature; without it, selecting this backend logs a warning and
-    /// transparently falls back to [`SortingBackend::CpuParallel`] rather than
-    /// failing a researcher's job.
+    /// Requested GPU execution. No CUDA implementation exists in this crate or
+    /// workspace, so selecting this backend logs a warning and falls back to
+    /// [`SortingBackend::CpuParallel`] rather than failing a researcher's job.
     Cuda,
 }
 
@@ -532,8 +531,8 @@ impl SpikeSorter {
         let backend = match cfg.backend {
             SortingBackend::Cuda => {
                 warn!(
-                    "CUDA spike-sorting backend requested but the `gpu` feature is not enabled; \
-                     falling back to CpuParallel"
+                    "CUDA spike-sorting backend requested but no CUDA implementation is \
+                     available; falling back to CpuParallel"
                 );
                 SortingBackend::CpuParallel
             }

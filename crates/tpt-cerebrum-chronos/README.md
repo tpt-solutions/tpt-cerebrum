@@ -64,7 +64,7 @@ Property tests use `proptest`.
 
 ## Known limitations
 
-- **No GPU path.** `SortingBackend::Cuda` logs a warning and falls back to `CpuParallel`. The warning refers to a `gpu` feature that this crate does not define, so enabling a feature will not change the behaviour.
+- **No GPU path.** No CUDA implementation exists in this workspace. `SortingBackend::Cuda` logs a warning and falls back to `CpuParallel`.
 - **Only `TemplateMatching` has its own algorithm.** `KlustaKwik`, `Mountainsort` and `SpykingCircus` run the same k-means clustering as `Threshold`. Choosing them does not run those algorithms.
 - Results depend on the spike-detection threshold and window settings, which must match the recording's sample rate and units.
 

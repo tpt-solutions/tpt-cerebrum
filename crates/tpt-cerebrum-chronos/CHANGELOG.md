@@ -16,6 +16,10 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - LFP outputs: power spectral density, coherence, and phase-amplitude coupling.
 - ERP extraction with epoch averaging.
 
+### Fixed
+
+- The CUDA fallback warning referred to a `gpu` feature that does not exist. It now states that no CUDA implementation is available.
+
 ### Changed
 
 - Spike sorting wired into the API and the time-series store (Phase 1 spike-sorting commit).
