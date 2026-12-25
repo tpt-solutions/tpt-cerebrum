@@ -25,7 +25,6 @@ tpt-cerebrum-tsdb = { path = "../tpt-cerebrum-tsdb" }
 tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
 ndarray = { workspace = true }
-nalgebra = { workspace = true }
 sprs = { workspace = true }
 rand = { workspace = true }
 

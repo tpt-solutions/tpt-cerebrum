@@ -16,7 +16,8 @@
 
 use std::path::Path;
 
-use nalgebra::{Matrix4, Point3};
+use crate::transform_point;
+use tpt_math_linalg_fixed::Matrix4;
 use serde::{Deserialize, Serialize};
 
 use crate::{VolumeDataType, parse_nifti};
@@ -122,12 +123,12 @@ pub fn deface_nifti_file(
     for iz in 0..nz as usize {
         for iy in 0..ny as usize {
             for ix in 0..nx as usize {
-                let p = affine.transform_point(&Point3::new(ix as f32, iy as f32, iz as f32));
-                let dx = (p.x - ec[0]) / er[0];
-                let dy = (p.y - ec[1]) / er[1];
-                let dz = (p.z - ec[2]) / er[2];
+                let p = transform_point(&affine, [ix as f32, iy as f32, iz as f32]);
+                let dx = (p[0] - ec[0]) / er[0];
+                let dy = (p[1] - ec[1]) / er[1];
+                let dz = (p[2] - ec[2]) / er[2];
                 let inside = dx * dx + dy * dy + dz * dz <= 1.0;
-                if inside && p.z > inferior_floor {
+                if inside && p[2] > inferior_floor {
                     let base = ix + iy * nx as usize + iz * nx as usize * ny as usize;
                     for r in 0..repeats {
                         let idx = base + r * spatial_count;
@@ -189,7 +190,7 @@ fn mni_bbox(affine: &Matrix4<f32>, nx: usize, ny: usize, nz: usize) -> ([f32; 3]
     for &ix in &[0, nx.saturating_sub(1)] {
         for &iy in &[0, ny.saturating_sub(1)] {
             for &iz in &[0, nz.saturating_sub(1)] {
-                let p = affine.transform_point(&Point3::new(ix as f32, iy as f32, iz as f32));
+                let p = transform_point(&affine, [ix as f32, iy as f32, iz as f32]);
                 for k in 0..3 {
                     cmin[k] = cmin[k].min(p[k]);
                     cmax[k] = cmax[k].max(p[k]);
@@ -282,11 +283,11 @@ mod tests {
         // Reconstruct the affine and the face-ellipsoid center (same math as
         // `deface_nifti_file`) so we can probe anatomically meaningful voxels
         // rather than a peripheral grid corner.
-        let affine = Matrix4::from_rows(&[
-            nalgebra::RowVector4::new(1.0, 0.0, 0.0, -90.0),
-            nalgebra::RowVector4::new(0.0, 1.0, 0.0, -126.0),
-            nalgebra::RowVector4::new(0.0, 0.0, 1.0, -72.0),
-            nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+        let affine = Matrix4::new([
+            [1.0, 0.0, 0.0, -90.0],
+            [0.0, 1.0, 0.0, -126.0],
+            [0.0, 0.0, 1.0, -72.0],
+            [0.0, 0.0, 0.0, 1.0],
         ]);
         let vox_offset = 352usize;
         let (cmin, cmax) = mni_bbox(&affine, 60, 72, 60);
@@ -307,11 +308,11 @@ mod tests {
         ];
         // Voxel nearest the ellipsoid center is the face-center voxel; it sits
         // above the inferior floor so it must be zeroed by the mask.
-        let inv = affine.try_inverse().expect("affine must be invertible");
-        let vc = inv.transform_point(&Point3::new(ec[0], ec[1], ec[2]));
-        let fx = (vc.x as isize).clamp(0, 59) as usize;
-        let fy = (vc.y as isize).clamp(0, 71) as usize;
-        let fz = (vc.z as isize).clamp(0, 59) as usize;
+        let inv = affine.inverse().expect("affine must be invertible");
+        let vc = transform_point(&inv, [ec[0], ec[1], ec[2]]);
+        let fx = (vc[0] as isize).clamp(0, 59) as usize;
+        let fy = (vc[1] as isize).clamp(0, 71) as usize;
+        let fz = (vc[2] as isize).clamp(0, 59) as usize;
         let face_idx = fx + fy * 60 + fz * 60 * 72;
         assert_eq!(read_f32(&out_buf, vox_offset, face_idx), 0.0, "face-center voxel must be zeroed");
         // Posterior brain voxel (most posterior plane, central x/z) must be

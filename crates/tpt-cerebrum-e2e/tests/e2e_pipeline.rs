@@ -3,7 +3,7 @@
 //! Run with `cargo test -p tpt-cerebrum-e2e`.
 
 use chrono::{Duration, Utc};
-use nalgebra::DMatrix;
+use tpt_math_linalg_dense::DMatrix;
 use tempfile::tempdir;
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, EdgeType};
 use tpt_cerebrum_dicom::{parse_nifti, validate, ImageFormat, VolumeDataType};
@@ -138,15 +138,14 @@ fn e2e_dti_to_connectome_metrics() {
     let n = node_ids.len();
     assert_eq!(n, 20);
 
-    let mut matrix = DMatrix::<f32>::zeros(n, n);
-    for i in 0..n {
-        for j in (i + 1)..n {
-            // deterministic structural weight: nearby parcels more strongly connected
-            let w = ((i as f32 - j as f32).abs() / n as f32).clamp(0.05, 1.0);
-            matrix[(i, j)] = w;
-            matrix[(j, i)] = w;
+    // deterministic structural weight: nearby parcels more strongly connected
+    let matrix = DMatrix::<f32>::from_fn(n, n, |i, j| {
+        if i == j {
+            0.0
+        } else {
+            ((i as f32 - j as f32).abs() / n as f32).clamp(0.05, 1.0)
         }
-    }
+    });
     builder.add_structural_connectivity(&matrix, &node_ids).unwrap();
     let store = builder.build();
 

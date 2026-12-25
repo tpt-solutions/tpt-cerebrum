@@ -572,7 +572,7 @@ async fn compute_functional_connectivity(
     Json(payload): Json<ComputeFcRequest>,
 ) -> Result<Json<FunctionalConnectivityResultResponse>, ApiError> {
     // In practice, would load fMRI data from volumetric store
-    let fmri_data = nalgebra::DMatrix::zeros(payload.n_timepoints, payload.n_regions);
+    let fmri_data = tpt_math_linalg_dense::DMatrix::zeros(payload.n_timepoints, payload.n_regions);
     let result = state.nexus.compute_functional_connectivity(
         &token,
         &payload.subject_id,

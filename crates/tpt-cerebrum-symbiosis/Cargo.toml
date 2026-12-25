@@ -26,7 +26,7 @@ tpt-cerebrum-volumetric = { path = "../tpt-cerebrum-volumetric" }
 tpt-cerebrum-capability = { path = "../tpt-cerebrum-capability" }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
 ndarray = { workspace = true }
-nalgebra = { workspace = true }
+tpt-math-linalg-dense = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

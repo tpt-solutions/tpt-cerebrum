@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use blake3::Hasher as Blake3Hasher;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use nalgebra::{DMatrix, DVector};
+use tpt_math_linalg_dense::DMatrix;
 use parking_lot::RwLock;
 use petgraph::graph::{NodeIndex, UnGraph};
 use petgraph::visit::{EdgeRef, IntoNodeIdentifiers, NodeIndexable};
@@ -1376,7 +1376,7 @@ impl Default for ConnectomeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::DMatrix;
+    use tpt_math_linalg_dense::DMatrix;
 
     #[test]
     fn test_basic_node_edge_operations() {
@@ -1450,11 +1450,12 @@ mod tests {
 
         // Create a simple ring connectivity
         let n = node_ids.len();
-        let mut matrix = DMatrix::zeros(n, n);
+        let mut data = vec![0.0f32; n * n];
         for i in 0..n {
-            matrix[(i, (i + 1) % n)] = 1.0;
-            matrix[((i + 1) % n, i)] = 1.0;
+            data[i * n + (i + 1) % n] = 1.0;
+            data[((i + 1) % n) * n + i] = 1.0;
         }
+        let matrix = DMatrix::from_row_slice(n, n, &data);
 
         builder.add_structural_connectivity(&matrix, &node_ids).unwrap();
         let store = builder.build();
@@ -1546,10 +1547,11 @@ mod tests {
             .iter().map(|n| n.id.clone()).collect();
 
         let n = node_ids.len();
-        let mut matrix = DMatrix::zeros(n, n);
+        let mut data = vec![0.0f32; n * n];
         for i in 0..n {
-            matrix[(i, (i + 1) % n)] = 1.0;
+            data[i * n + (i + 1) % n] = 1.0;
         }
+        let matrix = DMatrix::from_row_slice(n, n, &data);
         builder.add_structural_connectivity(&matrix, &node_ids).unwrap();
 
         let store = builder.build();
@@ -1655,17 +1657,18 @@ mod tests {
 
         // Deterministic ring-lattice adjacency: connect node i to its K nearest
         // neighbors (±K/2) on the ring. Symmetric => K*N directed edges.
-        let mut matrix = DMatrix::zeros(N, N);
+        let mut data = vec![0.0f32; N * N];
         for i in 0..N {
             for d in 1..=(K / 2) {
                 let j = (i + d) % N;
                 let l = (i + N - d) % N;
-                matrix[(i, j)] = 1.0;
-                matrix[(j, i)] = 1.0;
-                matrix[(i, l)] = 1.0;
-                matrix[(l, i)] = 1.0;
+                data[i * N + j] = 1.0;
+                data[j * N + i] = 1.0;
+                data[i * N + l] = 1.0;
+                data[l * N + i] = 1.0;
             }
         }
+        let matrix = DMatrix::from_row_slice(N, N, &data);
         builder.add_structural_connectivity(&matrix, &node_ids).unwrap();
         let store = builder.build();
 

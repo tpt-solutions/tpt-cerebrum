@@ -13,7 +13,7 @@
 //! Postgres) so they run in CI without external services.
 
 use chrono::Utc;
-use nalgebra::DMatrix;
+use tpt_math_linalg_dense::DMatrix;
 use tempfile::tempdir;
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, ConnectomeStore};
 use tpt_cerebrum_pathos::diffusion;
@@ -38,14 +38,13 @@ async fn test_full_stack_load_target_scale() {
     builder.add_desikan_killiany_regions().unwrap();
     let n = builder.region_node_ids().len();
     let ids = builder.region_node_ids();
-    let mut mat = DMatrix::<f32>::zeros(n, n);
-    for i in 0..n {
-        for j in (i + 1)..n {
-            let w = ((i * 31 + j * 17) % 5) as f32 * 0.2;
-            mat[(i, j)] = w;
-            mat[(j, i)] = w;
+    let mat = DMatrix::<f32>::from_fn(n, n, |i, j| {
+        if i == j {
+            return 0.0;
         }
-    }
+        let (a, b) = (i.min(j), i.max(j));
+        ((a * 31 + b * 17) % 5) as f32 * 0.2
+    });
     builder.add_structural_connectivity(&mat, &ids).unwrap();
     let store: ConnectomeStore = builder.build();
 

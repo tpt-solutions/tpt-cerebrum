@@ -16,8 +16,35 @@ use std::path::{Path, PathBuf};
 
 pub mod deface;
 
+/// Build a diagonal 4x4 matrix from its diagonal entries.
+fn diag4(d: [f32; 4]) -> Matrix4<f32> {
+    Matrix4::from_fn(|i, j| if i == j { d[i] } else { 0.0 })
+}
+
+/// Apply a 4x4 affine to a 3D point. The bottom row is not used, because an
+/// affine's bottom row is always `[0 0 0 1]`.
+pub(crate) fn transform_point(m: &Matrix4<f32>, p: [f32; 3]) -> [f32; 3] {
+    let row = |i: usize| m[(i, 0)] * p[0] + m[(i, 1)] * p[1] + m[(i, 2)] * p[2] + m[(i, 3)];
+    [row(0), row(1), row(2)]
+}
+
+/// Serialize the affine as a row-major `[[f32; 4]; 4]` (the `tpt-math` matrix
+/// type does not implement serde).
+mod affine_serde {
+    use super::Matrix4;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(m: &Matrix4<f32>, s: S) -> Result<S::Ok, S::Error> {
+        m.data.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Matrix4<f32>, D::Error> {
+        Ok(Matrix4::new(<[[f32; 4]; 4]>::deserialize(d)?))
+    }
+}
+
 use anyhow::{Context, Result};
-use nalgebra::Matrix4;
+use tpt_math_linalg_fixed::Matrix4;
 use nifti::NiftiObject;
 use dicom::object::DicomAttribute;
 use serde::{Deserialize, Serialize};
@@ -135,6 +162,7 @@ pub struct VolumeMetadata {
     /// Voxel size in mm along each spatial axis (length 3).
     pub voxel_sizes_mm: [f32; 3],
     /// Voxel -> world (mm) affine, as stored / derived from the file.
+    #[serde(with = "affine_serde")]
     pub affine: Matrix4<f32>,
     /// Whether the affine already references MNI152 template space
     /// (i.e. `sform_code`/`qform_code` == 4 for NIfTI, or the DICOM has an
@@ -173,7 +201,7 @@ impl VolumeMetadata {
     pub fn to_mni152_affine(&self) -> Result<Matrix4<f32>> {
         let a_file_inv = self
             .affine
-            .try_inverse()
+            .inverse()
             .ok_or_else(|| DicomError::InvalidHeader("file affine is not invertible".into()))?;
         let a_template = mni152_template_affine(self.voxel_sizes_mm);
         Ok(a_template * a_file_inv)
@@ -195,11 +223,11 @@ pub fn mni152_template_affine(voxel_sizes_mm: [f32; 3]) -> Matrix4<f32> {
     // (-90, -126, -72) mm regardless of resolution; only the voxel scale
     // changes (1 mm vs 2 mm).
     let scale = if min_vox > 0.0 && min_vox < 1.5 { 1.0 } else { 2.0 };
-    Matrix4::from_rows(&[
-        nalgebra::RowVector4::new(scale, 0.0, 0.0, -90.0),
-        nalgebra::RowVector4::new(0.0, scale, 0.0, -126.0),
-        nalgebra::RowVector4::new(0.0, 0.0, scale, -72.0),
-        nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+    Matrix4::new([
+        [scale, 0.0, 0.0, -90.0],
+        [0.0, scale, 0.0, -126.0],
+        [0.0, 0.0, scale, -72.0],
+        [0.0, 0.0, 0.0, 1.0],
     ])
 }
 
@@ -276,11 +304,11 @@ fn affine_from_nifti_header(header: &nifti::NiftiHeader) -> (Matrix4<f32>, bool)
     let aligned = header.sform_code == 4 || header.qform_code == 4;
 
     if header.sform_code > 0 {
-        let affine = Matrix4::from_rows(&[
-            nalgebra::RowVector4::new(header.srow_x[0], header.srow_x[1], header.srow_x[2], header.srow_x[3]),
-            nalgebra::RowVector4::new(header.srow_y[0], header.srow_y[1], header.srow_y[2], header.srow_y[3]),
-            nalgebra::RowVector4::new(header.srow_z[0], header.srow_z[1], header.srow_z[2], header.srow_z[3]),
-            nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+        let affine = Matrix4::new([
+            [header.srow_x[0], header.srow_x[1], header.srow_x[2], header.srow_x[3]],
+            [header.srow_y[0], header.srow_y[1], header.srow_y[2], header.srow_y[3]],
+            [header.srow_z[0], header.srow_z[1], header.srow_z[2], header.srow_z[3]],
+            [0.0, 0.0, 0.0, 1.0],
         ]);
         return (affine, aligned);
     }
@@ -290,12 +318,12 @@ fn affine_from_nifti_header(header: &nifti::NiftiHeader) -> (Matrix4<f32>, bool)
     }
 
     // Fallback: diagonal scaling (no rotation / translation known).
-    let affine = Matrix4::from_diagonal(&nalgebra::Vector4::new(
+    let affine = diag4([
         header.pixdim[1],
         header.pixdim[2],
         header.pixdim[3],
         1.0,
-    ));
+    ]);
     (affine, false)
 }
 
@@ -328,26 +356,26 @@ fn affine_from_qform(header: &nifti::NiftiHeader) -> Matrix4<f32> {
     let dy = header.pixdim[2] as f64;
     let dz = header.pixdim[3] as f64 * qfac;
 
-    Matrix4::from_rows(&[
-        nalgebra::RowVector4::new(
+    Matrix4::new([
+        [
             (r11 * dx) as f32,
             (r12 * dy) as f32,
             (r13 * dz) as f32,
             header.quatern_x,
-        ),
-        nalgebra::RowVector4::new(
+        ],
+        [
             (r21 * dx) as f32,
             (r22 * dy) as f32,
             (r23 * dz) as f32,
             header.quatern_y,
-        ),
-        nalgebra::RowVector4::new(
+        ],
+        [
             (r31 * dx) as f32,
             (r32 * dy) as f32,
             (r33 * dz) as f32,
             header.quatern_z,
-        ),
-        nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+        ],
+        [0.0, 0.0, 0.0, 1.0],
     ])
 }
 
@@ -381,12 +409,12 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
     };
 
     let affine = affine_from_dicom(&obj, voxel_sizes_mm).unwrap_or_else(|| {
-        Matrix4::from_diagonal(&nalgebra::Vector4::new(
+        diag4([
             voxel_sizes_mm[0],
             voxel_sizes_mm[1],
             voxel_sizes_mm[2],
             1.0,
-        ))
+        ])
     });
 
     let modality = tag_str(&obj, "Modality").unwrap_or_else(|| "unknown".to_string());
@@ -436,11 +464,11 @@ fn affine_from_dicom(obj: &impl dicom::object::DicomObject, voxel_sizes_mm: [f32
     s = [s[0] / s_norm, s[1] / s_norm, s[2] / s_norm];
 
     let (dx, dy, dz) = (voxel_sizes_mm[0], voxel_sizes_mm[1], voxel_sizes_mm[2]);
-    Some(Matrix4::from_rows(&[
-        nalgebra::RowVector4::new(r[0] * dx, c[0] * dy, s[0] * dz, nx),
-        nalgebra::RowVector4::new(r[1] * dx, c[1] * dy, s[1] * dz, ny),
-        nalgebra::RowVector4::new(r[2] * dx, c[2] * dy, s[2] * dz, nz),
-        nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+    Some(Matrix4::new([
+        [r[0] * dx, c[0] * dy, s[0] * dz, nx],
+        [r[1] * dx, c[1] * dy, s[1] * dz, ny],
+        [r[2] * dx, c[2] * dy, s[2] * dz, nz],
+        [0.0, 0.0, 0.0, 1.0],
     ]))
 }
 
@@ -722,11 +750,11 @@ mod tests {
             raw_dim: [3, 4, 4, 4, 0, 0, 0, 0],
             dimensions: vec![4, 4, 4],
             voxel_sizes_mm: [2.0, 2.0, 2.0],
-            affine: Matrix4::from_rows(&[
-                nalgebra::RowVector4::new(2.0, 0.0, 0.0, -90.0),
-                nalgebra::RowVector4::new(0.0, 2.0, 0.0, -126.0),
-                nalgebra::RowVector4::new(0.0, 0.0, 2.0, -72.0),
-                nalgebra::RowVector4::new(0.0, 0.0, 0.0, 1.0),
+            affine: Matrix4::new([
+                [2.0, 0.0, 0.0, -90.0],
+                [0.0, 2.0, 0.0, -126.0],
+                [0.0, 0.0, 2.0, -72.0],
+                [0.0, 0.0, 0.0, 1.0],
             ]),
             is_mni152_aligned: true,
             data_type: VolumeDataType::Float32,
@@ -742,7 +770,12 @@ mod tests {
             }
         }
         // Because the file is already in MNI152 2mm space, M should be ~identity.
-        let diff = (m - Matrix4::identity()).norm();
+        let diff = m
+            .iter()
+            .zip(Matrix4::<f32>::identity().iter())
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f32>()
+            .sqrt();
         assert!(diff < 1e-3, "expected near-identity transform, got norm {diff}");
     }
 }

@@ -40,7 +40,7 @@ tpt-cerebrum-connectome-store = { path = "../tpt-cerebrum-connectome-store" }
 tpt-cerebrum-federation = { path = "../tpt-cerebrum-federation" }
 tpt-cerebrum-soma = { path = "../tpt-cerebrum-soma" }
 tpt-cerebrum-stream = { path = "../tpt-cerebrum-stream" }
-nalgebra = { workspace = true }
+tpt-math-linalg-dense = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]

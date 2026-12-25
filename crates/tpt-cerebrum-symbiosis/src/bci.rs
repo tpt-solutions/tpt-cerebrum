@@ -10,7 +10,7 @@
 //!   robotic-arm loop built on the Phase 1 edge stream.
 
 use ndarray::{s, Array1, Array2};
-use nalgebra::DMatrix;
+use tpt_math_linalg_dense::DMatrix;
 use serde::{Deserialize, Serialize};
 
 /// Ridge (Wiener) decoder: `kinematics = neural_features · W + b`.
@@ -32,18 +32,20 @@ impl RidgeDecoder {
         let dim = kinematics.ncols();
         let m = c + 1;
 
-        let mut xtx = DMatrix::<f32>::zeros(m, m);
-        let mut xty = DMatrix::<f32>::zeros(m, dim);
+        // Normal equations are accumulated in f64 and solved with `tpt-math`,
+        // whose inverse is defined for f64 only.
+        let mut xtx = vec![0.0f64; m * m];
+        let mut xty = vec![0.0f64; m * dim];
         for s in 0..n {
             for i in 0..c {
-                let xi = neural[[s, i]];
+                let xi = neural[[s, i]] as f64;
                 for j in 0..c {
-                    xtx[(i, j)] += xi * neural[[s, j]];
+                    xtx[i * m + j] += xi * neural[[s, j]] as f64;
                 }
-                xtx[(i, c)] += xi;
-                xtx[(c, i)] += xi;
+                xtx[i * m + c] += xi;
+                xtx[c * m + i] += xi;
                 for d in 0..dim {
-                    xty[(i, d)] += xi * kinematics[[s, d]];
+                    xty[i * dim + d] += xi * kinematics[[s, d]] as f64;
                 }
             }
             // The bias-row (column `c`) normal-equation sums are already
@@ -51,17 +53,19 @@ impl RidgeDecoder {
             // so the ones on the diagonal are the only remaining term here.
             // (Accumulating `neural[s, j]` again would double-count the bias
             // row and corrupt the ridge solution.)
-            xtx[(c, c)] += 1.0;
+            xtx[c * m + c] += 1.0;
             for d in 0..dim {
-                xty[(c, d)] += kinematics[[s, d]];
+                xty[c * dim + d] += kinematics[[s, d]] as f64;
             }
         }
         for i in 0..m {
-            xtx[(i, i)] += lambda;
+            xtx[i * m + i] += lambda as f64;
         }
 
+        let xtx = DMatrix::<f64>::from_row_slice(m, m, &xtx);
+        let xty = DMatrix::<f64>::from_row_slice(m, dim, &xty);
         let sol = xtx
-            .try_inverse()
+            .inverse()
             .expect("ridge normal matrix must be invertible")
             * xty;
 
@@ -69,9 +73,9 @@ impl RidgeDecoder {
         let mut bias = vec![0.0f32; dim];
         for d in 0..dim {
             for i in 0..c {
-                weights[i][d] = sol[(i, d)];
+                weights[i][d] = sol[(i, d)] as f32;
             }
-            bias[d] = sol[(c, d)];
+            bias[d] = sol[(c, d)] as f32;
         }
         Self { weights, bias }
     }
@@ -169,10 +173,11 @@ impl KalmanDecoder {
         // Kalman gain K = cov H^T (H cov H^T + R)^-1
         let ht = self.h.t();
         let s_mat = self.h.dot(&self.cov).dot(&ht) + &self.r;
-        let s_inv = DMatrix::from_fn(s_mat.nrows(), s_mat.ncols(), |i, j| s_mat[[i, j]])
-            .try_inverse()
+        let s_inv_f64 = DMatrix::<f64>::from_fn(s_mat.nrows(), s_mat.ncols(), |i, j| s_mat[[i, j]] as f64)
+            .inverse()
             .expect("innovation covariance must be invertible");
-        let k = self.cov.dot(&ht).dot(&Array2::from_shape_fn((s_mat.nrows(), s_mat.ncols()), |(i, j)| s_inv[(i, j)]));
+        let s_inv = Array2::<f32>::from_shape_fn((s_mat.nrows(), s_mat.ncols()), |(i, j)| s_inv_f64[(i, j)] as f32);
+        let k = self.cov.dot(&ht).dot(&s_inv);
 
         // Update
         let y = observation - self.h.dot(&self.state);

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use nalgebra::DMatrix;
+use tpt_math_linalg_dense::DMatrix;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::process::Command;
@@ -21,6 +21,11 @@ use tracing::{debug, info, warn};
 use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeBuilder, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, NodeAttributes, EdgeAttributes, GraphMetrics, Subgraph};
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
 use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
+
+/// Arithmetic mean of a slice (the nalgebra `column(j).mean()` replacement).
+fn mean_of(values: &[f32]) -> f32 {
+    values.iter().sum::<f32>() / values.len() as f32
+}
 
 /// Errors for nexus operations
 #[derive(Error, Debug)]
@@ -181,7 +186,7 @@ pub struct DynamicFunctionalConnectivity {
 /// peer-reviewed pipelines (tractography, fMRIPrep) *are* containerized — see
 /// [`container`].
 pub mod signal {
-    use nalgebra::DMatrix;
+    use tpt_math_linalg_dense::DMatrix;
     use std::f32::consts::PI;
 
     /// Biquad section coefficients `(b0, b1, b2, a1, a2)` with `a0` normalized
@@ -311,18 +316,12 @@ pub mod signal {
         }
 
         let corr = correlation_matrix(data);
-        let mut cov = DMatrix::<f64>::zeros(n_r, n_r);
-        for i in 0..n_r {
-            for j in 0..n_r {
-                cov[(i, j)] = corr[i][j] as f64;
-            }
-        }
-        // Ridge regularization keeps the inverse well-conditioned.
-        for i in 0..n_r {
-            cov[(i, i)] += 1e-6;
-        }
+        // Ridge regularization (1e-6 on the diagonal) keeps the inverse well-conditioned.
+        let cov = DMatrix::<f64>::from_fn(n_r, n_r, |i, j| {
+            corr[i][j] as f64 + if i == j { 1e-6 } else { 0.0 }
+        });
 
-        let Some(precision) = cov.try_inverse() else {
+        let Some(precision) = cov.inverse().ok() else {
             return corr;
         };
 
@@ -1119,7 +1118,9 @@ impl NexusModule {
         let n_timepoints = fmri_data.nrows();
 
         // Preprocess
-        let mut processed = fmri_data.clone();
+        let mut cols: Vec<Vec<f32>> = (0..n_regions)
+            .map(|j| (0..n_timepoints).map(|i| fmri_data[(i, j)]).collect())
+            .collect();
 
         // Detrend: remove the least-squares linear trend from every region's
         // time course (scanner drift is the dominant low-frequency confound in
@@ -1135,15 +1136,15 @@ impl NexusModule {
                 / n_timepoints as f32;
 
             for j in 0..n_regions {
-                let y_mean = processed.column(j).mean();
+                let y_mean = mean_of(&cols[j]);
                 let cov: f32 = (0..n_timepoints)
-                    .map(|i| (processed[(i, j)] - y_mean) * (i as f32 - x_mean))
+                    .map(|i| (cols[j][i] - y_mean) * (i as f32 - x_mean))
                     .sum::<f32>()
                     / n_timepoints as f32;
                 let slope = if x_var > f32::EPSILON { cov / x_var } else { 0.0 };
                 let intercept = y_mean - slope * x_mean;
                 for i in 0..n_timepoints {
-                    processed[(i, j)] -= slope * i as f32 + intercept;
+                    cols[j][i] -= slope * i as f32 + intercept;
                 }
             }
         }
@@ -1156,10 +1157,10 @@ impl NexusModule {
             let fs = 1.0 / self.fc_config.tr_seconds.max(1e-3);
             if high < fs / 2.0 {
                 for j in 0..n_regions {
-                    let column: Vec<f32> = (0..n_timepoints).map(|i| processed[(i, j)]).collect();
+                    let column: Vec<f32> = cols[j].clone();
                     let filtered = signal::filtfilt_bandpass(&column, low, high, fs);
                     for i in 0..n_timepoints {
-                        processed[(i, j)] = filtered[i];
+                        cols[j][i] = filtered[i];
                     }
                 }
             } else {
@@ -1175,10 +1176,10 @@ impl NexusModule {
         // the Pearson correlation.
         if self.fc_config.standardize {
             for j in 0..n_regions {
-                let mean = processed.column(j).mean();
+                let mean = mean_of(&cols[j]);
                 let var: f32 = (0..n_timepoints)
                     .map(|i| {
-                        let d = processed[(i, j)] - mean;
+                        let d = cols[j][i] - mean;
                         d * d
                     })
                     .sum::<f32>()
@@ -1186,11 +1187,13 @@ impl NexusModule {
                 let std = var.sqrt();
                 if std > 1e-6 {
                     for i in 0..n_timepoints {
-                        processed[(i, j)] = (processed[(i, j)] - mean) / std;
+                        cols[j][i] = (cols[j][i] - mean) / std;
                     }
                 }
             }
         }
+
+        let processed = DMatrix::from_fn(n_timepoints, n_regions, |i, j| cols[j][i]);
 
         // Compute the connectivity matrix for the configured method.
         let matrix = match self.fc_config.method {
@@ -1210,7 +1213,7 @@ impl NexusModule {
 
             let mut start = 0usize;
             while start + window_size <= n_timepoints {
-                let window_data = processed.rows(start, window_size).into_owned();
+                let window_data = DMatrix::from_fn(window_size, n_regions, |i, j| processed[(start + i, j)]);
                 windows.push(signal::correlation_matrix(&window_data));
                 timestamps.push(start as f32 * tr);
                 start += step_size;

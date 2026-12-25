@@ -8,8 +8,6 @@
 //! low-order estimate used to seed patient-specific FEM solvers (spec §4); the
 //! `patient_anatomy_path` FEM refinement is the follow-on, not done here.
 
-use nalgebra::Vector3;
-
 /// A current source/sink electrode contact.
 #[derive(Debug, Clone, Copy)]
 pub struct Electrode {
@@ -18,17 +16,20 @@ pub struct Electrode {
     pub current: f32,
 }
 
-fn to_vec(p: &[f32; 3]) -> Vector3<f32> {
-    Vector3::new(p[0], p[1], p[2])
+fn sub(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn norm_squared(d: &[f32; 3]) -> f32 {
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
 /// Electric potential (V) at `point` from a set of electrode monopoles.
 pub fn potential(point: &[f32; 3], electrodes: &[Electrode], sigma: f32) -> f32 {
-    let p = to_vec(point);
     let mut phi = 0.0f32;
     for e in electrodes {
-        let d = p - to_vec(&e.position);
-        let r = (d.norm_squared() + 1e-9).sqrt();
+        let d = sub(point, &e.position);
+        let r = (norm_squared(&d) + 1e-9).sqrt();
         phi += e.current / (4.0 * std::f32::consts::PI * sigma * r);
     }
     phi
@@ -36,17 +37,18 @@ pub fn potential(point: &[f32; 3], electrodes: &[Electrode], sigma: f32) -> f32 
 
 /// Electric field vector `E = −∇Φ` (V/m) at `point`.
 pub fn field(point: &[f32; 3], electrodes: &[Electrode], sigma: f32) -> [f32; 3] {
-    let p = to_vec(point);
-    let mut e = Vector3::<f32>::zeros();
+    let mut e = [0.0f32; 3];
     let k = 4.0 * std::f32::consts::PI * sigma;
     for el in electrodes {
-        let d = p - to_vec(&el.position);
-        let r2 = d.norm_squared() + 1e-9;
+        let d = sub(point, &el.position);
+        let r2 = norm_squared(&d) + 1e-9;
         let r = r2.sqrt();
         // dΦ/dr = -I / (4πσ r²); E = -∇Φ = Σ I (r - r_i) / (4πσ |r - r_i|³)
-        e += el.current * d / (k * r2 * r);
+        for c in 0..3 {
+            e[c] += el.current * d[c] / (k * r2 * r);
+        }
     }
-    [e.x, e.y, e.z]
+    e
 }
 
 /// Magnitude of the electric field (V/m) at `point`.

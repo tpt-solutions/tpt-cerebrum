@@ -7,7 +7,7 @@
 //! pseudo-inverse of the preference matrix) to recover the percept from
 //! recorded electrode responses — the sensing half of a bidirectional implant.
 
-use nalgebra::DMatrix;
+use tpt_math_linalg_dense::DMatrix;
 use ndarray::Array1;
 use serde::{Deserialize, Serialize};
 
@@ -30,39 +30,34 @@ pub fn decode_percept(drives: &[f32], preferences: &[Vec<f32>]) -> Vec<f32> {
     if e == 0 || dim == 0 {
         return vec![0.0; dim];
     }
-    let p = DMatrix::<f32>::from_fn(e, dim, |r, c| preferences[r][c]);
+    let p = DMatrix::<f64>::from_fn(e, dim, |r, c| preferences[r][c] as f64);
     let pinv = pseudo_inverse(&p);
-    let d = DMatrix::<f32>::from_fn(e, 1, |r, _| drives[r]);
-    let sol = &pinv * &d;
-    (0..dim).map(|i| sol[(i, 0)]).collect()
+    let d = DMatrix::<f64>::from_fn(e, 1, |r, _| drives[r] as f64);
+    let sol = pinv * d;
+    (0..dim).map(|i| sol[(i, 0)] as f32).collect()
 }
 
-/// Compute the Moore-Penrose pseudo-inverse via SVD (nalgebra).
-fn pseudo_inverse(m: &DMatrix<f32>) -> DMatrix<f32> {
-    // nalgebra's DMatrix::pseudo_inverse exists; fallback to a damped inverse.
-    if let Ok(p) = m.clone().pseudo_inverse(1e-6) {
+/// Moore-Penrose pseudo-inverse via SVD (`tpt-math`).
+fn pseudo_inverse(m: &DMatrix<f64>) -> DMatrix<f64> {
+    if let Ok(p) = m.pseudo_inverse() {
         return p;
     }
-    // Damped least-squares fallback.
+    // Damped least-squares fallback, used only if the SVD fails.
     let (r, c) = (m.nrows(), m.ncols());
     let mt = m.transpose();
-    let gram = if r >= c {
+    if r >= c {
         // (M^T M + λI)^-1 M^T
-        let mm = &mt * m;
-        let mut reg = mm.clone();
-        for i in 0..c {
-            reg[(i, i)] += 1e-3;
-        }
-        reg.try_inverse().unwrap_or_else(|| DMatrix::zeros(c, r)) * mt
+        let gram = mt.clone() * m.clone();
+        let reg = DMatrix::<f64>::from_fn(c, c, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
+        let inv = reg.inverse().unwrap_or_else(|_| DMatrix::zeros(c, c));
+        inv * mt
     } else {
-        let mm = m * &mt;
-        let mut reg = mm.clone();
-        for i in 0..r {
-            reg[(i, i)] += 1e-3;
-        }
-        mt * reg.try_inverse().unwrap_or_else(|| DMatrix::zeros(r, c))
-    };
-    gram
+        // M^T (M M^T + λI)^-1
+        let gram = m.clone() * mt.clone();
+        let reg = DMatrix::<f64>::from_fn(r, r, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
+        let inv = reg.inverse().unwrap_or_else(|_| DMatrix::zeros(r, r));
+        mt * inv
+    }
 }
 
 /// Result of an encode/decode round-trip for a sensory-restoration model.

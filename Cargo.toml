@@ -70,7 +70,8 @@ parquet = { version = "55.0", features = ["arrow", "zstd", "brotli", "async"] }
 arrow-flight = "55.0"
 
 # Scientific computing
-nalgebra = "0.32"
+tpt-math-linalg-dense = "0.2"
+tpt-math-linalg-fixed = "0.2"
 ndarray = { version = "0.15", features = ["serde"] }
 ndarray-linalg = "0.15"
 sprs = { version = "0.11", default-features = false }
