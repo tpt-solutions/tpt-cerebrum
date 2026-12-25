@@ -17,6 +17,10 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - `TsdbStats` for monitoring.
 - Regression tests for duration-triggered flush and zero-width aggregation windows.
 
+### Fixed
+
+- `AggregationType::Percentile` returned the window mean. It now returns the nearest-rank percentile, and a percentile outside `[0, 100]` is rejected.
+
 ### Changed
 
 - Time-series sync issues fixed in the spike-sorting commit.

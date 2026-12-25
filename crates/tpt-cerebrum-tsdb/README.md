@@ -4,7 +4,7 @@ A custom, high-frequency, columnar time-series engine for electrophysiology in [
 
 ## Status
 
-Phase 1. Append-only chunked ingest, time-range and channel-subset queries, aggregates and several compression codecs are implemented. The Gorilla-style codec and the percentile aggregate are simplified. See [Known limitations](#known-limitations).
+Phase 1. Append-only chunked ingest, time-range and channel-subset queries, aggregates and several compression codecs are implemented. The Gorilla-style codec is simplified. Percentiles use the nearest-rank method. See [Known limitations](#known-limitations).
 
 ## Design
 
@@ -59,7 +59,7 @@ Regression tests cover the duration-triggered flush and the zero-width aggregati
 
 ## Known limitations
 
-- **Percentile is not a percentile.** `AggregationType::Percentile` currently returns the mean of the window. Do not use it for percentile analysis until it is implemented.
+- **Percentile uses nearest rank.** `AggregationType::Percentile(p)` returns the smallest value in the window at or above rank `ceil(p/100 * n)`, with no interpolation. Other definitions, such as linear interpolation, give slightly different values.
 - **Gorilla-style codec is simplified.** The codec uses delta-of-delta for timestamps and XOR for values, but it is not the full Gorilla scheme. Verify round-trips on your data before relying on it for storage.
 - **Compression choice matters for raw data.** Pick the codec for each channel type and measure the ratio and read speed on real recordings before settling on one.
 

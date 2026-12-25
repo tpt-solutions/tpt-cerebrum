@@ -175,7 +175,8 @@ pub enum AggregationType {
     Max,
     StdDev,
     Rms,
-    Percentile(f32),  // e.g., 95th percentile
+    /// Nearest-rank percentile in `[0, 100]`, e.g. `Percentile(95.0)` for the 95th.
+    Percentile(f32),
 }
 
 /// Configuration for the TSDB
@@ -672,9 +673,20 @@ impl TimeSeriesDb {
             .into());
         }
 
+        if let AggregationType::Percentile(p) = agg_type {
+            if !(0.0..=100.0).contains(&p) {
+                return Err(TsdbError::InvalidArgument(format!(
+                    "percentile must be between 0 and 100, got {p}"
+                ))
+                .into());
+            }
+        }
+
         let window_ns = window_ms * 1_000_000;
         let start_window = timestamps[0] / window_ns as i64 * window_ns as i64;
 
+        // Raw values per window, kept only when a percentile is requested.
+        let mut window_values: HashMap<i64, Vec<f32>> = HashMap::new();
         let mut window_sums = HashMap::new();
         let mut window_counts = HashMap::new();
         let mut window_mins = HashMap::new();
@@ -694,6 +706,9 @@ impl TimeSeriesDb {
             *m = m.max(val);
             let sq = window_sq_sums.entry(window_start).or_insert(0.0);
             *sq += (val as f64) * (val as f64);
+            if matches!(agg_type, AggregationType::Percentile(_)) {
+                window_values.entry(window_start).or_default().push(val);
+            }
         }
 
         let mut agg_timestamps = Vec::new();
@@ -713,7 +728,9 @@ impl TimeSeriesDb {
                     variance.max(0.0).sqrt()
                 }
                 AggregationType::Rms => (window_sq_sums[&window_start] / count).sqrt(),
-                AggregationType::Percentile(_) => sum / count, // Simplified
+                AggregationType::Percentile(p) => {
+                    nearest_rank_percentile(window_values.entry(window_start).or_default(), p)
+                }
             };
 
             agg_timestamps.push(window_start);
@@ -1024,6 +1041,18 @@ pub mod compression {
         let decompressed = decoder.decompress_vec(data)?;
         Ok(decompressed)
     }
+}
+
+/// Nearest-rank percentile: the smallest value such that at least `p` percent of
+/// the values are less than or equal to it. Sorts `values` in place.
+fn nearest_rank_percentile(values: &mut [f32], p: f32) -> f64 {
+    if values.is_empty() {
+        return f64::NAN;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let rank = ((p as f64 / 100.0) * values.len() as f64).ceil() as usize;
+    let index = rank.clamp(1, values.len()) - 1;
+    values[index] as f64
 }
 
 #[cfg(test)]
@@ -1421,5 +1450,26 @@ mod tests {
             .query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0)
             .await;
         assert!(result.is_err(), "zero window_ms must error, not panic");
+    }
+}
+#[cfg(test)]
+mod percentile_tests {
+    use super::*;
+
+    #[test]
+    fn nearest_rank_matches_definition() {
+        let mut v: Vec<f32> = vec![15.0, 20.0, 35.0, 40.0, 50.0];
+        assert_eq!(nearest_rank_percentile(&mut v, 0.0), 15.0);
+        assert_eq!(nearest_rank_percentile(&mut v, 30.0), 20.0);
+        assert_eq!(nearest_rank_percentile(&mut v, 40.0), 20.0);
+        assert_eq!(nearest_rank_percentile(&mut v, 50.0), 35.0);
+        assert_eq!(nearest_rank_percentile(&mut v, 100.0), 50.0);
+    }
+
+    #[test]
+    fn percentile_is_not_the_mean() {
+        let mut v: Vec<f32> = (1..=100).map(|i| i as f32).collect();
+        assert_eq!(nearest_rank_percentile(&mut v, 95.0), 95.0);
+        assert_eq!(nearest_rank_percentile(&mut v, 50.0), 50.0);
     }
 }
