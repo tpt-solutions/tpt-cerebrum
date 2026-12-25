@@ -31,6 +31,93 @@ fn env_or(var: &str, default: &str) -> String {
     std::env::var(var).unwrap_or_else(|_| default.to_string())
 }
 
+/// Build the volumetric (S3/MinIO) config from the `MINIO_*` variables documented
+/// in `.env.example`. Unset variables keep the [`VolumetricConfig::default`] value.
+///
+/// `MINIO_ENDPOINT` may omit the scheme (as the compose file does, e.g. `minio:9000`);
+/// the scheme is then taken from `MINIO_USE_SSL`. The lookup is a parameter so the
+/// mapping can be tested without touching process environment.
+fn volumetric_config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> VolumetricConfig {
+    let mut config = VolumetricConfig::default();
+
+    if let Some(bucket) = lookup("MINIO_BUCKET").filter(|b| !b.trim().is_empty()) {
+        config.bucket = bucket.trim().to_string();
+    }
+    if let Some(flag) = lookup("MINIO_USE_SSL") {
+        config.use_ssl = matches!(flag.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+    }
+    if let Some(endpoint) = lookup("MINIO_ENDPOINT").filter(|e| !e.trim().is_empty()) {
+        let endpoint = endpoint.trim().trim_end_matches('/');
+        config.endpoint = Some(if endpoint.contains("://") {
+            endpoint.to_string()
+        } else {
+            let scheme = if config.use_ssl { "https" } else { "http" };
+            format!("{scheme}://{endpoint}")
+        });
+    }
+    if let Some(key) = lookup("MINIO_ACCESS_KEY").filter(|k| !k.is_empty()) {
+        config.access_key = Some(key);
+    }
+    if let Some(key) = lookup("MINIO_SECRET_KEY").filter(|k| !k.is_empty()) {
+        config.secret_key = Some(key);
+    }
+    config
+}
+
+#[cfg(test)]
+mod volumetric_config_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |key| map.get(key).cloned()
+    }
+
+    #[test]
+    fn unset_variables_keep_defaults() {
+        let config = volumetric_config_from_lookup(lookup(&[]));
+        let default = VolumetricConfig::default();
+        assert_eq!(config.bucket, default.bucket);
+        assert_eq!(config.endpoint, default.endpoint);
+        assert_eq!(config.access_key, default.access_key);
+    }
+
+    #[test]
+    fn compose_style_values_are_applied() {
+        let config = volumetric_config_from_lookup(lookup(&[
+            ("MINIO_ENDPOINT", "minio:9000"),
+            ("MINIO_ACCESS_KEY", "key"),
+            ("MINIO_SECRET_KEY", "secret"),
+            ("MINIO_BUCKET", "tpt-cerebrum"),
+            ("MINIO_USE_SSL", "false"),
+        ]));
+        assert_eq!(config.endpoint.as_deref(), Some("http://minio:9000"));
+        assert_eq!(config.access_key.as_deref(), Some("key"));
+        assert_eq!(config.secret_key.as_deref(), Some("secret"));
+        assert_eq!(config.bucket, "tpt-cerebrum");
+        assert!(!config.use_ssl);
+    }
+
+    #[test]
+    fn ssl_flag_selects_https_for_bare_host() {
+        let config = volumetric_config_from_lookup(lookup(&[
+            ("MINIO_ENDPOINT", "s3.internal:443/"),
+            ("MINIO_USE_SSL", "true"),
+        ]));
+        assert_eq!(config.endpoint.as_deref(), Some("https://s3.internal:443"));
+    }
+
+    #[test]
+    fn explicit_scheme_is_kept() {
+        let config = volumetric_config_from_lookup(lookup(&[
+            ("MINIO_ENDPOINT", "https://store.example:9000"),
+        ]));
+        assert_eq!(config.endpoint.as_deref(), Some("https://store.example:9000"));
+    }
+}
+
 /// Build the PostgreSQL-backed [`CerebrumCore`], running migrations.
 ///
 /// Kept as a standalone function so the startup retry loop in [`main`] can call
@@ -108,7 +195,12 @@ async fn main() -> Result<()> {
     let tsdb = Arc::new(TimeSeriesDb::new(tsdb_config.clone()).await?);
 
     // --- Volumetric / object store ----------------------------------------------
-    let volumetric_config = VolumetricConfig::default();
+    let volumetric_config = volumetric_config_from_lookup(|key| std::env::var(key).ok());
+    info!(
+        "Volumetric object store: bucket {} at {}",
+        volumetric_config.bucket,
+        volumetric_config.endpoint.as_deref().unwrap_or("(AWS default endpoint)")
+    );
     let volumetric = Arc::new(VolumetricStore::new(volumetric_config.clone()).await?);
 
     // --- Core data-access layer (PostgreSQL-backed) -----------------------------

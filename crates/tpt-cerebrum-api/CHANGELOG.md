@@ -15,6 +15,10 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - Capability-token authentication and audit logging middleware.
 - `tpt-cerebrum-api` binary that constructs every domain module from environment variables and serves the router.
 
+### Fixed
+
+- The volumetric store ignored the `MINIO_*` environment variables and always used defaults. It now reads `MINIO_BUCKET`, `MINIO_ENDPOINT` (with the scheme taken from `MINIO_USE_SSL` when omitted), `MINIO_USE_SSL`, `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`.
+
 ### Changed
 
 - Storage correctness fixes and a consolidated deployment path, so the API process is the single runnable service (most recent platform commit).

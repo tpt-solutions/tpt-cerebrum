@@ -15,7 +15,7 @@ off-the-shelf database:
   time-series engine for electrophysiology (millions of samples/sec across many
   channels).
 
-Volumetric imaging (NIfTI/DICOM/MINC, Zarr/COG) lives in S3-compatible object
+Volumetric imaging (NIfTI/DICOM, Zarr) lives in S3-compatible object
 storage (MinIO) via `tpt-cerebrum-volumetric`. Access control is a **custom
 capability-token cryptosystem** (`tpt-cerebrum-capability`) plus a **hash-chained
 audit ledger** (`tpt-cerebrum-audit`); the `tpt-cerebrum-zk` crate pursues a
@@ -164,7 +164,7 @@ Dual deployment paths are maintained in parity:
 | `tpt-cerebrum-tsdb`          | High-frequency columnar time-series engine            |
 | `tpt-cerebrum-volumetric`    | MinIO/S3 volumetric (NIfTI/DICOM/Zarr) wrapper        |
 | `tpt-cerebrum-stream`        | `no_std`, zero-alloc edge ingestion parser           |
-| `tpt-cerebrum-dicom`         | NIfTI/DICOM/MINC parsing + defacing                   |
+| `tpt-cerebrum-dicom`         | NIfTI/DICOM parsing + defacing (MINC unsupported)     |
 | `tpt-cerebrum-nexus`         | Macro-structure: tractography + functional connectivity |
 | `tpt-cerebrum-chronos`       | Temporal dynamics: spike-sorting, LFP, ERP            |
 | `tpt-cerebrum-cytos`         | Single-cell / spatial transcriptomics                 |

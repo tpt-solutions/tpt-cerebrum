@@ -1,4 +1,4 @@
-//! tpt-cerebrum-dicom: NIfTI / DICOM / MINC parsing, metadata extraction,
+//! tpt-cerebrum-dicom: NIfTI / DICOM parsing (MINC is detected but not parsed), metadata extraction,
 //! and spatial normalization to the MNI152 template space.
 //!
 //! This crate is the ingestion front-end for volumetric imaging data in Phase 1.
