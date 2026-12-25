@@ -15,10 +15,14 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - `FcMethod` (`Pearson`, `Partial`, `Tangent`, `Coherence`, `MutualInformation`), static and dynamic functional-connectivity results.
 - Graph-theory metrics for small-worldness, modularity and rich-club coefficient.
 
+### Fixed
+
+- Functional-connectivity edges were stored with a hard-coded `p_value = 0.05`. They now get a two-sided t-test p-value, and no p-value is stored when the degrees of freedom are not positive.
+
 ### Changed
 
 - Macro-scale connectomics and the tractography and functional-connectivity endpoints expanded in Phase 1.
 
 ### Known gaps
 
-- Edge p-values written from functional connectivity are a hard-coded placeholder (`0.05`).
+- Edge p-values from functional connectivity are not corrected for multiple comparisons, and autocorrelation is not accounted for.

@@ -1237,7 +1237,8 @@ impl NexusModule {
         };
 
         // Store functional connectivity in connectome store
-        self.store_functional_connectivity(token, subject_id, session_id, &result).await?;
+        self.store_functional_connectivity(token, subject_id, session_id, &result, n_timepoints)
+            .await?;
 
         Ok(result)
     }
@@ -1249,6 +1250,7 @@ impl NexusModule {
         subject_id: &str,
         session_id: &str,
         fc: &FunctionalConnectivityResult,
+        n_timepoints: usize,
     ) -> Result<()> {
         let store = self.core.connectome_store();
         let n = fc.matrix.len();
@@ -1260,15 +1262,17 @@ impl NexusModule {
         if node_ids.len() >= n {
             for i in 0..n {
                 for j in 0..n {
-                    let weight = fc.matrix[i][j].abs();
+                    let r = fc.matrix[i][j];
+                    let weight = r.abs();
                     if weight > 0.1 {
+                        let p_value = fc_p_value(fc.method, r, n_timepoints, n);
                         let edge = ConnectomeEdge {
                             source: node_ids[i].clone(),
                             target: node_ids[j].clone(),
                             edge_type: EdgeType::FunctionalConnectivity,
                             attributes: EdgeAttributes {
                                 weight,
-                                p_value: Some(0.05), // Placeholder
+                                p_value: p_value.map(|p| p as f32),
                                 ..Default::default()
                             },
                             created_at: Utc::now(),
@@ -1658,5 +1662,166 @@ mod tests {
         let p = signal::partial_correlation(&data);
         assert_eq!(p.len(), 8);
         assert!(p.iter().flatten().all(|v| v.is_finite()));
+    }
+}
+
+/// Two-sided p-value for a correlation `r` estimated from `n_timepoints` samples.
+///
+/// Pearson correlation uses `df = n - 2`. Partial correlation controlling for the
+/// other `n_nodes - 2` variables uses `df = n - n_nodes`. Returns `None` when the
+/// degrees of freedom are not positive, so no p-value is reported rather than a
+/// fabricated one.
+fn fc_p_value(method: FcMethod, r: f32, n_timepoints: usize, n_nodes: usize) -> Option<f64> {
+    let df = match method {
+        FcMethod::Partial => n_timepoints as f64 - n_nodes as f64,
+        _ => n_timepoints as f64 - 2.0,
+    };
+    correlation_p_value(r as f64, df)
+}
+
+/// Two-sided p-value for `H0: rho = 0` given sample correlation `r` and `df` degrees of freedom.
+///
+/// Uses t = r * sqrt(df / (1 - r^2)) and the Student-t tail, which equals the
+/// regularized incomplete beta I_{df/(df+t^2)}(df/2, 1/2).
+fn correlation_p_value(r: f64, df: f64) -> Option<f64> {
+    if df <= 0.0 {
+        return None;
+    }
+    if r.abs() >= 1.0 {
+        return Some(0.0);
+    }
+    let t2 = r * r * df / (1.0 - r * r);
+    let x = df / (df + t2);
+    Some(regularized_incomplete_beta(x, df / 2.0, 0.5).clamp(0.0, 1.0))
+}
+
+/// Natural log of the gamma function (Lanczos approximation, g = 7).
+fn ln_gamma(x: f64) -> f64 {
+    const COEF: [f64; 9] = [
+        0.999_999_999_999_809_9,
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        // Reflection formula.
+        let pi = std::f64::consts::PI;
+        return (pi / (pi * x).sin()).abs().ln() - ln_gamma(1.0 - x);
+    }
+    let x = x - 1.0;
+    let mut a = COEF[0];
+    let t = x + 7.5;
+    for (i, c) in COEF.iter().enumerate().skip(1) {
+        a += c / (x + i as f64);
+    }
+    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
+}
+
+/// Regularized incomplete beta function I_x(a, b), via Lentz's continued fraction.
+fn regularized_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let front = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b)
+        + a * x.ln()
+        + b * (1.0 - x).ln())
+    .exp();
+    if x < (a + 1.0) / (a + b + 2.0) {
+        front * beta_continued_fraction(x, a, b) / a
+    } else {
+        1.0 - front * beta_continued_fraction(1.0 - x, b, a) / b
+    }
+}
+
+fn beta_continued_fraction(x: f64, a: f64, b: f64) -> f64 {
+    const TINY: f64 = 1e-300;
+    const EPS: f64 = 1e-14;
+    let qab = a + b;
+    let qap = a + 1.0;
+    let qam = a - 1.0;
+    let mut c = 1.0;
+    let mut d = 1.0 - qab * x / qap;
+    if d.abs() < TINY {
+        d = TINY;
+    }
+    d = 1.0 / d;
+    let mut h = d;
+    for m in 1..=300 {
+        let m = m as f64;
+        let m2 = 2.0 * m;
+        let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < TINY {
+            d = TINY;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < TINY {
+            c = TINY;
+        }
+        d = 1.0 / d;
+        h *= d * c;
+        let aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa * d;
+        if d.abs() < TINY {
+            d = TINY;
+        }
+        c = 1.0 + aa / c;
+        if c.abs() < TINY {
+            c = TINY;
+        }
+        d = 1.0 / d;
+        let del = d * c;
+        h *= del;
+        if (del - 1.0).abs() < EPS {
+            break;
+        }
+    }
+    h
+}
+
+#[cfg(test)]
+mod p_value_tests {
+    use super::*;
+
+    #[test]
+    fn student_t_two_sided_critical_values() {
+        // t = 2.228 with df = 10 is the two-sided 0.05 critical value.
+        let t: f64 = 2.228;
+        let df: f64 = 10.0;
+        let r = t / (t * t + df).sqrt();
+        let p = correlation_p_value(r, df).unwrap();
+        assert!((p - 0.05).abs() < 1e-3, "p = {p}");
+
+        // t = 2.042 with df = 30 is the two-sided 0.05 critical value.
+        let t: f64 = 2.042;
+        let df: f64 = 30.0;
+        let r = t / (t * t + df).sqrt();
+        let p = correlation_p_value(r, df).unwrap();
+        assert!((p - 0.05).abs() < 1e-3, "p = {p}");
+    }
+
+    #[test]
+    fn zero_correlation_is_not_significant() {
+        assert!((correlation_p_value(0.0, 50.0).unwrap() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn strong_correlation_is_highly_significant() {
+        let p = correlation_p_value(0.95, 100.0).unwrap();
+        assert!(p < 1e-20, "p = {p}");
+    }
+
+    #[test]
+    fn no_p_value_without_degrees_of_freedom() {
+        assert!(correlation_p_value(0.5, 0.0).is_none());
+        assert!(fc_p_value(FcMethod::Partial, 0.5, 10, 10).is_none());
     }
 }

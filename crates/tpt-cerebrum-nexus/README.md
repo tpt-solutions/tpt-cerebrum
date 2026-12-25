@@ -4,7 +4,7 @@ Macro-scale connectomics for [tpt-cerebrum](https://github.com/tpt-solutions/tpt
 
 ## Status
 
-Phase 1. Configuration types, result types and the connectivity pipeline are in place, and the API exposes them at `/connectome/tractography` and `/connectome/functional-connectivity`. The functional-connectivity edge statistics are placeholders; see [Known limitations](#known-limitations).
+Phase 1. Configuration types, result types and the connectivity pipeline are in place, and the API exposes them at `/connectome/tractography` and `/connectome/functional-connectivity`. Functional-connectivity edges carry a t-test p-value for their correlation; see [Known limitations](#known-limitations).
 
 ## What it provides
 
@@ -39,7 +39,7 @@ Property tests use `proptest`.
 
 ## Known limitations
 
-- **Placeholder edge p-values.** When functional-connectivity results are written to the connectome store, every edge gets `p_value = 0.05`. This is a hard-coded placeholder, not a statistic. Do not use edge significance from stored functional connectivity until it is computed from the data.
+- **Edge p-values are uncorrected.** Each stored edge gets a two-sided t-test p-value for its correlation: Pearson uses df = n − 2, and partial correlation uses df = n − nodes. No multiple-comparison correction is applied, and autocorrelation in the time series is not accounted for, so treat small p-values as exploratory.
 - **Container dependency.** Tractography needs the MRtrix3 tools in their containers. The crate does not ship them.
 - **Thresholding.** The fixed 0.1 weight cut-off decides which edges are stored. Results depend on it, and it is not configurable in this version.
 

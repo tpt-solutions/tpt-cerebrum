@@ -41,7 +41,7 @@ let metrics = store.compute_metrics()?;
 ## Dependencies
 
 - Workspace: none.
-- External: `sprs`, `petgraph`, `nalgebra`, `ndarray`, `sled`, `arrow`/`parquet`, `tonic`/`prost`, `blake3`, `lz4_flex`, `postcard`, `bincode`, `indexmap`, `smallvec`.
+- External: `sprs`, `petgraph`, `nalgebra`, `ndarray`, `sled`, `blake3`, `lz4_flex`, `postcard`, `bincode`, `indexmap`, `smallvec`.
 
 ## Testing
 
@@ -55,7 +55,7 @@ The tests include macro-scale correctness and performance checkpoints, a cross-s
 
 - **Atlas loading is a placeholder.** The helper that adds Schaefer atlas regions creates them in code. It does not read an atlas file.
 - **Adjacency is rebuilt, not updated incrementally.** After a change, the adjacency matrices are rebuilt in full. The source notes this as simplified, and it will not scale to very large graphs.
-- **Edge `p_value` is not set by this crate.** Some producers, such as the functional-connectivity path in `tpt-cerebrum-nexus`, currently write a fixed placeholder value. Do not treat `p_value` as a real statistic until those producers are fixed.
+- **Edge `p_value` is optional and producer-defined.** This crate stores whatever producers set. The functional-connectivity path in `tpt-cerebrum-nexus` sets it from a t-test. Other producers may leave it unset.
 
 ## Related
 
