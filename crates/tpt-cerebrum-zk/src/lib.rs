@@ -21,7 +21,7 @@ use ark_r1cs_std::{
     fields::fp::FpVar,
     prelude::*,
 };
-use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
+use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, SynthesisError};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use ark_snark::SNARK;
 use blake3::Hasher as Blake3Hasher;
@@ -48,6 +48,8 @@ pub enum ZkError {
     TrustedSetupRequired,
     #[error("Invalid public inputs: {0}")]
     InvalidPublicInputs(String),
+    #[error("Circuit type is not implemented: {0}")]
+    UnsupportedCircuit(String),
 }
 
 /// ZK-SNARK proof system configuration
@@ -117,6 +119,29 @@ pub enum CircuitType {
     Custom,
 }
 
+impl CircuitType {
+    /// Whether this circuit type has a working statement. Unimplemented types are
+    /// refused by [`ZkSystem`] at setup, load, prove and verify time, so no key or
+    /// proof can be produced for a statement that is not actually enforced.
+    pub fn is_implemented(self) -> bool {
+        matches!(
+            self,
+            CircuitType::EdgeCount
+                | CircuitType::Modularity
+                | CircuitType::RichClub
+                | CircuitType::SimulationAggregate
+        )
+    }
+
+    fn ensure_implemented(self) -> Result<()> {
+        if self.is_implemented() {
+            Ok(())
+        } else {
+            Err(ZkError::UnsupportedCircuit(format!("{:?}", self)).into())
+        }
+    }
+}
+
 /// Proving key and verifying key pair
 #[derive(Debug, Clone)]
 pub struct KeyPair {
@@ -148,6 +173,7 @@ impl ZkSystem {
         circuit_type: CircuitType,
         circuit: C,
     ) -> Result<KeyPair> {
+        circuit_type.ensure_implemented()?;
         let mut rng = ark_std::rand::thread_rng();
 
         let (pk, vk) = Groth16::<Bn254>::circuit_specific_setup(circuit, &mut rng)
@@ -170,6 +196,7 @@ impl ZkSystem {
 
     /// Load keys from disk
     pub fn load_keys(&self, circuit_type: CircuitType, pk_path: &str, vk_path: &str) -> Result<()> {
+        circuit_type.ensure_implemented()?;
         let pk_bytes = std::fs::read(pk_path)?;
         let vk_bytes = std::fs::read(vk_path)?;
 
@@ -194,9 +221,24 @@ impl ZkSystem {
         circuit_type: CircuitType,
         circuit: C,
     ) -> Result<ZkProof> {
+        circuit_type.ensure_implemented()?;
         let keys = self.keys.read();
         let key_pair = keys.get(&circuit_type)
             .ok_or_else(|| ZkError::ProvingKeyError(format!("No keys for circuit type {:?}", circuit_type)))?;
+
+        // Refuse false statements before proving. Groth16 panics on an unsatisfied
+        // witness in debug builds, so check satisfiability here and return an error.
+        let cs = ConstraintSystem::<Fr>::new_ref();
+        circuit
+            .clone()
+            .generate_constraints(cs.clone())
+            .map_err(|e| ZkError::CircuitError(e.to_string()))?;
+        if !cs.is_satisfied().map_err(|e| ZkError::CircuitError(e.to_string()))? {
+            return Err(ZkError::ProofGenerationError(
+                "witness does not satisfy the circuit; the claimed statement is false".into(),
+            )
+            .into());
+        }
 
         let public_inputs = circuit.public_inputs();
         let public_inputs_bytes = serialize_fr_vec(&public_inputs)?;
@@ -226,6 +268,7 @@ impl ZkSystem {
 
     /// Verify a proof
     pub fn verify(&self, zk_proof: &ZkProof) -> Result<bool> {
+        zk_proof.circuit_type.ensure_implemented()?;
         let keys = self.keys.read();
         let key_pair = keys.get(&zk_proof.circuit_type)
             .ok_or_else(|| ZkError::VerificationError(format!("No verifying key for circuit type {:?}", zk_proof.circuit_type)))?;
@@ -290,6 +333,50 @@ fn fr_from_i64(v: i64) -> Fr {
     }
 }
 
+/// Allocates one private adjacency bit as a boolean witness. `Boolean::new_witness`
+/// enforces booleanness, so a prover cannot place a non-{0,1} value in the matrix.
+fn alloc_bit(cs: &ConstraintSystemRef<Fr>, b: bool) -> Result<Boolean<Fr>, SynthesisError> {
+    Boolean::new_witness(cs.clone(), || Ok(b))
+}
+
+/// Allocates the upper triangle of a symmetric adjacency matrix as witnesses and
+/// mirrors each entry. Symmetry and a zero diagonal (no self-loops) are therefore
+/// structural, not separately prover-supplied.
+fn symmetric_adjacency(
+    cs: &ConstraintSystemRef<Fr>,
+    adjacency: &[Vec<bool>],
+    n: usize,
+) -> Result<Vec<Vec<FpVar<Fr>>>, SynthesisError> {
+    let mut a = vec![vec![FpVar::<Fr>::zero(); n]; n];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let v = FpVar::from(alloc_bit(cs, adjacency[i][j])?);
+            a[i][j] = v.clone();
+            a[j][i] = v;
+        }
+    }
+    Ok(a)
+}
+
+/// Shape check shared by the graph circuits. A malformed matrix cannot be
+/// synthesised, so it is rejected instead of silently truncated.
+fn graph_shape_ok(adjacency: &[Vec<bool>], n: usize) -> bool {
+    adjacency.len() == n && adjacency.iter().all(|row| row.len() == n)
+}
+
+/// Degree of each node: the row sums of the symmetric adjacency.
+fn degrees(a: &[Vec<FpVar<Fr>>]) -> Vec<FpVar<Fr>> {
+    a.iter()
+        .map(|row| {
+            let mut d = FpVar::<Fr>::zero();
+            for v in row {
+                d += v;
+            }
+            d
+        })
+        .collect()
+}
+
 /// Toy circuit: Prove a graph has exactly N edges without revealing the adjacency matrix
 #[derive(Debug, Clone)]
 pub struct EdgeCountCircuit {
@@ -311,90 +398,164 @@ impl PublicInputs for EdgeCountCircuit {
 
 impl ConstraintSynthesizer<Fr> for EdgeCountCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        let _num_nodes = self.num_nodes;
-        let expected_count = Fr::from(self.expected_count as u64);
+        let expected = FpVar::new_input(cs.clone(), || Ok(Fr::from(self.expected_count as u64)))?;
 
-        // Allocate private adjacency matrix variables
-        let adj_vars: Vec<_> = self.adjacency.iter()
-            .map(|&b| {
-                let val = if b { Fr::from(1u64) } else { Fr::from(0u64) };
-                FpVar::new_witness(cs.clone(), || Ok(val))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
-        // Sum all adjacency entries
-        let mut sum = FpVar::zero();
-        for var in &adj_vars {
-            sum += var;
+        // Each entry is a boolean witness, so the sum counts edges exactly.
+        let mut sum = FpVar::<Fr>::zero();
+        for &b in &self.adjacency {
+            sum += FpVar::from(alloc_bit(&cs, b)?);
         }
 
-        // The flattened adjacency stores only the upper-triangular entries
-        // (i < j), so each undirected edge appears exactly once. The public
-        // statement is therefore: sum of entries == expected edge count.
-        let expected = FpVar::new_input(cs.clone(), || Ok(expected_count))?;
         sum.enforce_equal(&expected)?;
-
         Ok(())
     }
 }
 
-/// Circuit for proving modularity value
+/// Modularity circuit.
+///
+/// Newman's modularity with `M = 2m` (the sum of all degrees) is
+///
+/// `Q = (1/M) Σ_ij (A_ij − k_i·k_j / M) · δ(c_i, c_j) = T / M²`,
+///
+/// where `T = Σ_ij δ(c_i, c_j) · (M·A_ij − k_i·k_j)` is an integer. The circuit
+/// proves that the public `M` and `T` are the values computed from the private
+/// symmetric adjacency matrix and the private community labels. A verifier then
+/// obtains `Q = T / M²` exactly, with no fixed-point rounding.
+///
+/// The partition itself stays private. The verifier learns only `M`, `T`, and the
+/// node count implied by the proof's shape.
 #[derive(Debug, Clone)]
 pub struct ModularityCircuit {
-    /// Private: adjacency matrix
+    /// Private: symmetric adjacency matrix with a zero diagonal (no self-loops).
     pub adjacency: Vec<Vec<bool>>,
-    /// Private: community assignments
+    /// Private: community label of each node.
     pub communities: Vec<usize>,
-    /// Public: expected modularity (scaled by 10000 for fixed-point)
-    pub expected_modularity: i32,
-    /// Number of nodes
+    /// Public: `M = 2m`, the sum of all node degrees.
+    pub expected_total_degree: u64,
+    /// Public: `T = Σ_ij δ(c_i,c_j)·(M·A_ij − k_i·k_j)`, so that `Q = T / M²`.
+    pub expected_numerator: i64,
+    /// Number of nodes.
     pub num_nodes: usize,
-    /// Number of communities
+    /// Number of distinct community labels (informational; not constrained).
     pub num_communities: usize,
+}
+
+impl ModularityCircuit {
+    /// Builds the circuit for a graph, computing the public statement natively.
+    ///
+    /// Rejects matrices that are not square, not symmetric, or that contain self-loops.
+    pub fn from_graph(adjacency: Vec<Vec<bool>>, communities: Vec<usize>) -> Result<Self> {
+        let n = adjacency.len();
+        if !graph_shape_ok(&adjacency, n) || communities.len() != n {
+            return Err(ZkError::CircuitError("adjacency must be square and match the community vector".into()).into());
+        }
+        for i in 0..n {
+            if adjacency[i][i] {
+                return Err(ZkError::CircuitError("self-loops are not supported".into()).into());
+            }
+            for j in (i + 1)..n {
+                if adjacency[i][j] != adjacency[j][i] {
+                    return Err(ZkError::CircuitError("adjacency must be symmetric".into()).into());
+                }
+            }
+        }
+
+        let deg: Vec<i64> = adjacency
+            .iter()
+            .map(|row| row.iter().filter(|&&b| b).count() as i64)
+            .collect();
+        let m = deg.iter().sum::<i64>();
+
+        let mut t = 0i64;
+        for i in 0..n {
+            for j in 0..n {
+                if communities[i] == communities[j] {
+                    let a = i64::from(adjacency[i][j]);
+                    t += m * a - deg[i] * deg[j];
+                }
+            }
+        }
+
+        let mut labels = communities.clone();
+        labels.sort_unstable();
+        labels.dedup();
+
+        Ok(Self {
+            adjacency,
+            communities,
+            expected_total_degree: m as u64,
+            expected_numerator: t,
+            num_nodes: n,
+            num_communities: labels.len(),
+        })
+    }
+
+    /// Modularity `Q = T / M²` implied by the public statement.
+    pub fn modularity(&self) -> f64 {
+        let m = self.expected_total_degree as f64;
+        if m == 0.0 {
+            0.0
+        } else {
+            self.expected_numerator as f64 / (m * m)
+        }
+    }
 }
 
 impl PublicInputs for ModularityCircuit {
     fn public_inputs(&self) -> Vec<Fr> {
-        vec![Fr::from(self.expected_modularity as u64)]
+        vec![Fr::from(self.expected_total_degree), fr_from_i64(self.expected_numerator)]
     }
 }
 
 impl ConstraintSynthesizer<Fr> for ModularityCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        let _num_nodes = self.num_nodes;
-        let _num_communities = self.num_communities;
-        let expected_q = Fr::from(self.expected_modularity as u64); // Scaled
+        let n = self.num_nodes;
+        if !graph_shape_ok(&self.adjacency, n) || self.communities.len() != n {
+            return Err(SynthesisError::Unsatisfiable);
+        }
 
-        // Allocate adjacency matrix
-        let _adj_vars: Vec<Vec<FpVar<Fr>>> = self.adjacency.iter()
-            .map(|row| row.iter()
-                .map(|&b| {
-                    let val = if b { Fr::from(1u64) } else { Fr::from(0u64) };
-                    FpVar::new_witness(cs.clone(), || Ok(val))
-                })
-                .collect::<Result<Vec<_>, _>>()
-            )
-            .collect::<Result<Vec<_>, _>>()?;
+        // Public statement: M, then T.
+        let m_pub = FpVar::new_input(cs.clone(), || Ok(Fr::from(self.expected_total_degree)))?;
+        let t_pub = FpVar::new_input(cs.clone(), || Ok(fr_from_i64(self.expected_numerator)))?;
 
-        // Allocate community assignments
-        let _comm_vars: Vec<FpVar<Fr>> = self.communities.iter()
+        // Private graph and partition.
+        let a = symmetric_adjacency(&cs, &self.adjacency, n)?;
+        let comm: Vec<FpVar<Fr>> = self
+            .communities
+            .iter()
             .map(|&c| FpVar::new_witness(cs.clone(), || Ok(Fr::from(c as u64))))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<_, _>>()?;
 
-        // Compute modularity Q = 1/(2m) * sum_{ij} (A_ij - k_i*k_j/(2m)) * delta(c_i, c_j)
-        // This is a simplified version - full implementation would be more complex
-        
-        // For now, just constrain that the computation is consistent
-        let computed_q = FpVar::new_input(cs.clone(), || Ok(expected_q))?;
-        
-        // Placeholder constraint - real implementation would compute Q
-        computed_q.enforce_equal(&computed_q)?;
+        // M must equal the sum of all degrees, which is the sum of all matrix entries.
+        let deg = degrees(&a);
+        let mut total = FpVar::<Fr>::zero();
+        for d in &deg {
+            total += d;
+        }
+        total.enforce_equal(&m_pub)?;
+
+        // T = Σ_ij δ(c_i,c_j) · (M·A_ij − k_i·k_j). Diagonal terms are included,
+        // matching the native computation in `from_graph`.
+        let mut t = FpVar::<Fr>::zero();
+        for i in 0..n {
+            for j in 0..n {
+                let same = FpVar::from(comm[i].is_eq(&comm[j])?);
+                let term = &m_pub * &a[i][j] - &deg[i] * &deg[j];
+                t += &same * &term;
+            }
+        }
+        t.enforce_equal(&t_pub)?;
 
         Ok(())
     }
 }
 
-/// Circuit for proving small-worldness
+/// Circuit for proving small-worldness.
+///
+/// **Not implemented.** Small-worldness needs the characteristic path length, which
+/// means verifying shortest paths inside the circuit. That is not built yet, so this
+/// circuit has no constraints that prove the metric. `generate_constraints` always
+/// fails, and [`ZkSystem`] refuses to set up, prove or verify this circuit type.
 #[derive(Debug, Clone)]
 pub struct SmallWorldnessCircuit {
     /// Private: adjacency matrix
@@ -412,40 +573,134 @@ impl PublicInputs for SmallWorldnessCircuit {
 }
 
 impl ConstraintSynthesizer<Fr> for SmallWorldnessCircuit {
-    fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        // Placeholder - real implementation would compute clustering coefficient and path length
-        let expected_sw = Fr::from(self.expected_sw as u64);
-        let computed_sw = FpVar::new_input(cs.clone(), || Ok(expected_sw))?;
-        computed_sw.enforce_equal(&computed_sw)?;
-        Ok(())
+    fn generate_constraints(self, _cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
+        // Defence in depth: never produce constraints that look like a proof.
+        Err(SynthesisError::Unsatisfiable)
     }
 }
 
-/// Circuit for proving rich-club coefficient
+/// Rich-club circuit.
+///
+/// For a degree threshold `k`, the rich-club coefficient is
+/// `φ(k) = 2·E_k / (N_k·(N_k − 1))`, where `N_k` counts nodes with degree `> k` and
+/// `E_k` counts edges between them. The circuit proves that the public `N_k` and
+/// `E_k` match the private graph. The verifier then computes `φ(k)` from them.
 #[derive(Debug, Clone)]
 pub struct RichClubCircuit {
-    /// Private: adjacency matrix
+    /// Private: symmetric adjacency matrix with a zero diagonal.
     pub adjacency: Vec<Vec<bool>>,
-    /// Public: expected rich-club coefficient (scaled)
-    pub expected_rc: i32,
-    /// Number of nodes
-    pub num_nodes: usize,
-    /// Degree threshold for rich club
+    /// Public: degree threshold `k`.
     pub degree_threshold: usize,
+    /// Public: `N_k`, the number of nodes with degree `> k`.
+    pub expected_members: u64,
+    /// Public: `E_k`, the number of edges among those nodes.
+    pub expected_edges: u64,
+    /// Number of nodes.
+    pub num_nodes: usize,
+}
+
+impl RichClubCircuit {
+    /// Builds the circuit for a graph at threshold `k`, computing `N_k` and `E_k` natively.
+    pub fn from_graph(adjacency: Vec<Vec<bool>>, degree_threshold: usize) -> Result<Self> {
+        let n = adjacency.len();
+        if !graph_shape_ok(&adjacency, n) {
+            return Err(ZkError::CircuitError("adjacency must be square".into()).into());
+        }
+        for i in 0..n {
+            if adjacency[i][i] {
+                return Err(ZkError::CircuitError("self-loops are not supported".into()).into());
+            }
+            for j in (i + 1)..n {
+                if adjacency[i][j] != adjacency[j][i] {
+                    return Err(ZkError::CircuitError("adjacency must be symmetric".into()).into());
+                }
+            }
+        }
+
+        let deg: Vec<usize> = adjacency
+            .iter()
+            .map(|row| row.iter().filter(|&&b| b).count())
+            .collect();
+        let member: Vec<bool> = deg.iter().map(|&d| d > degree_threshold).collect();
+        let members = member.iter().filter(|&&b| b).count() as u64;
+        let mut edges = 0u64;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                if member[i] && member[j] && adjacency[i][j] {
+                    edges += 1;
+                }
+            }
+        }
+
+        Ok(Self {
+            adjacency,
+            degree_threshold,
+            expected_members: members,
+            expected_edges: edges,
+            num_nodes: n,
+        })
+    }
+
+    /// Rich-club coefficient `φ(k) = 2·E_k / (N_k·(N_k − 1))`, or `0.0` if `N_k < 2`.
+    pub fn coefficient(&self) -> f64 {
+        let nk = self.expected_members as f64;
+        if nk < 2.0 {
+            0.0
+        } else {
+            2.0 * self.expected_edges as f64 / (nk * (nk - 1.0))
+        }
+    }
 }
 
 impl PublicInputs for RichClubCircuit {
     fn public_inputs(&self) -> Vec<Fr> {
-        vec![Fr::from(self.expected_rc as u64)]
+        vec![
+            Fr::from(self.degree_threshold as u64),
+            Fr::from(self.expected_members),
+            Fr::from(self.expected_edges),
+        ]
     }
 }
 
 impl ConstraintSynthesizer<Fr> for RichClubCircuit {
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-        // Placeholder
-        let expected_rc = Fr::from(self.expected_rc as u64);
-        let computed_rc = FpVar::new_input(cs.clone(), || Ok(expected_rc))?;
-        computed_rc.enforce_equal(&computed_rc)?;
+        let n = self.num_nodes;
+        if !graph_shape_ok(&self.adjacency, n) {
+            return Err(SynthesisError::Unsatisfiable);
+        }
+
+        // Public statement: k, then N_k, then E_k.
+        let k_pub = FpVar::new_input(cs.clone(), || Ok(Fr::from(self.degree_threshold as u64)))?;
+        let members_pub = FpVar::new_input(cs.clone(), || Ok(Fr::from(self.expected_members)))?;
+        let edges_pub = FpVar::new_input(cs.clone(), || Ok(Fr::from(self.expected_edges)))?;
+
+        let a = symmetric_adjacency(&cs, &self.adjacency, n)?;
+        let deg = degrees(&a);
+
+        // g_i = 1 iff deg_i > k. `is_cmp` is a full comparison gadget, so the
+        // indicator is forced to be correct, not just a boolean the prover chose.
+        let g: Vec<Boolean<Fr>> = deg
+            .iter()
+            .map(|d| d.is_cmp(&k_pub, std::cmp::Ordering::Greater, false))
+            .collect::<Result<_, _>>()?;
+        let g_fp: Vec<FpVar<Fr>> = g.iter().map(|b| FpVar::from(b.clone())).collect();
+
+        let mut members = FpVar::<Fr>::zero();
+        for gi in &g_fp {
+            members += gi;
+        }
+        members.enforce_equal(&members_pub)?;
+
+        // E_k = Σ_{i<j} A_ij · g_i · g_j.
+        let mut edges = FpVar::<Fr>::zero();
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let ag = &a[i][j] * &g_fp[i];
+                edges += &ag * &g_fp[j];
+            }
+        }
+        edges.enforce_equal(&edges_pub)?;
+
         Ok(())
     }
 }
@@ -514,8 +769,8 @@ impl ConstraintSynthesizer<Fr> for SimulationAggregateCircuit {
         }
         l2.enforce_equal(&l2_pub)?;
 
-        // Tie n to the actual witness length so a prover cannot pad/truncate.
-        let _ = n_pub;
+        // Bind n to the witness length so a prover cannot pad or truncate the series.
+        n_pub.enforce_equal(&FpVar::constant(Fr::from(vs.len() as u64)))?;
 
         Ok(())
     }
@@ -838,6 +1093,101 @@ mod tests {
         let proof = zk_system.prove(CircuitType::EdgeCount, circuit).unwrap();
         let valid = zk_system.verify(&proof).unwrap();
         assert!(valid);
+    }
+
+    /// Two disjoint triangles, each its own community: Q = 0.5.
+    fn two_triangles() -> (Vec<Vec<bool>>, Vec<usize>) {
+        let mut adj = vec![vec![false; 6]; 6];
+        for &(i, j) in &[(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5)] {
+            adj[i][j] = true;
+            adj[j][i] = true;
+        }
+        (adj, vec![0, 0, 0, 1, 1, 1])
+    }
+
+    #[test]
+    fn test_modularity_native_value() {
+        let (adj, comm) = two_triangles();
+        let c = ModularityCircuit::from_graph(adj.clone(), comm.clone()).unwrap();
+        assert_eq!(c.expected_total_degree, 12);
+        assert_eq!(c.expected_numerator, 72);
+        assert!((c.modularity() - 0.5).abs() < 1e-12);
+
+        // One community for everything gives Q = 0.
+        let one = ModularityCircuit::from_graph(adj, vec![0; 6]).unwrap();
+        assert_eq!(one.expected_numerator, 0);
+        assert!(one.modularity().abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_modularity_prove_verify() {
+        let (adj, comm) = two_triangles();
+        let zk = ZkSystem::new(ZkConfig::default());
+        let circuit = ModularityCircuit::from_graph(adj, comm).unwrap();
+        zk.setup(CircuitType::Modularity, circuit.clone()).unwrap();
+        let proof = zk.prove(CircuitType::Modularity, circuit).unwrap();
+        assert!(zk.verify(&proof).unwrap());
+    }
+
+    #[test]
+    fn test_modularity_rejects_wrong_value() {
+        let (adj, comm) = two_triangles();
+        let zk = ZkSystem::new(ZkConfig::default());
+        let honest = ModularityCircuit::from_graph(adj.clone(), comm.clone()).unwrap();
+        zk.setup(CircuitType::Modularity, honest).unwrap();
+
+        // Claim a different numerator for the same graph. The statement is false,
+        // so the proof must not verify (or cannot be produced at all).
+        let mut lie = ModularityCircuit::from_graph(adj, comm).unwrap();
+        lie.expected_numerator += 1;
+        match zk.prove(CircuitType::Modularity, lie) {
+            Err(_) => {}
+            Ok(proof) => assert!(!zk.verify(&proof).unwrap()),
+        }
+    }
+
+    #[test]
+    fn test_modularity_rejects_self_loop_and_asymmetry() {
+        let mut adj = vec![vec![false; 3]; 3];
+        adj[0][0] = true;
+        assert!(ModularityCircuit::from_graph(adj, vec![0, 0, 0]).is_err());
+
+        let mut asym = vec![vec![false; 3]; 3];
+        asym[0][1] = true;
+        assert!(ModularityCircuit::from_graph(asym, vec![0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn test_rich_club_complete_graph() {
+        // K4: every node has degree 3. At k = 2, all four nodes are members and all
+        // six edges are internal, so φ = 2·6 / (4·3) = 1.
+        let mut adj = vec![vec![false; 4]; 4];
+        for i in 0..4 {
+            for j in 0..4 {
+                adj[i][j] = i != j;
+            }
+        }
+        let c = RichClubCircuit::from_graph(adj.clone(), 2).unwrap();
+        assert_eq!(c.expected_members, 4);
+        assert_eq!(c.expected_edges, 6);
+        assert!((c.coefficient() - 1.0).abs() < 1e-12);
+
+        let zk = ZkSystem::new(ZkConfig::default());
+        zk.setup(CircuitType::RichClub, c.clone()).unwrap();
+        let proof = zk.prove(CircuitType::RichClub, c).unwrap();
+        assert!(zk.verify(&proof).unwrap());
+    }
+
+    #[test]
+    fn test_small_worldness_is_refused() {
+        let zk = ZkSystem::new(ZkConfig::default());
+        let circuit = SmallWorldnessCircuit {
+            adjacency: vec![vec![false; 3]; 3],
+            expected_sw: 0,
+            num_nodes: 3,
+        };
+        assert!(zk.setup(CircuitType::SmallWorldness, circuit).is_err());
+        assert!(!CircuitType::SmallWorldness.is_implemented());
     }
 
     #[test]

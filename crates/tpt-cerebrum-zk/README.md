@@ -6,7 +6,7 @@ This is a **parallel R&D track**. It is non-blocking, so it never gates Phase 1 
 
 ## Status
 
-Research prototype. The proving and verification plumbing works. Not every circuit enforces its metric yet, so **do not rely on the proofs for correctness until the circuits are completed**. See [Known limitations](#known-limitations).
+Research prototype. Four circuit types enforce their statements and are covered by tests that compare them with native computations. Small-worldness is not implemented, and `ZkSystem` refuses to set it up, prove or verify. The proofs have not been independently reviewed, so do not use them for anything that must be correct. See [Known limitations](#known-limitations).
 
 ## What it provides
 
@@ -22,11 +22,15 @@ Research prototype. The proving and verification plumbing works. Not every circu
 
 | Circuit                       | Intended statement                                                    | Status                |
 |-------------------------------|-----------------------------------------------------------------------|-----------------------|
-| `EdgeCountCircuit`            | The public edge count matches the private adjacency                   | Present; constraints not yet reviewed |
-| `ModularityCircuit`           | The public modularity Q matches the private adjacency and communities | Placeholder           |
-| `SmallWorldnessCircuit`       | The public small-worldness matches the private adjacency              | Placeholder           |
-| `RichClubCircuit`             | The public rich-club coefficient matches the private adjacency        | Placeholder           |
-| `SimulationAggregateCircuit`  | A public aggregate matches a private simulation trajectory            | Present; constraints not yet reviewed |
+| `EdgeCountCircuit`            | The public edge count matches the private adjacency (entries are bits)              | Implemented |
+| `ModularityCircuit`           | Public `M = 2m` and `T` match the private graph and partition, so `Q = T / M²`      | Implemented |
+| `RichClubCircuit`             | Public `N_k` and `E_k` match the private graph at degree threshold `k`, so `φ(k) = 2E_k / (N_k(N_k−1))` | Implemented |
+| `SimulationAggregateCircuit`  | Public `n`, sum and L2 energy match a private simulation trajectory of length `n`     | Implemented |
+| `SmallWorldnessCircuit`       | Would need shortest paths inside the circuit                                          | Not implemented; refused |
+
+Modularity and rich-club use exact integer arithmetic over the field. The verifier recovers the metric from the public values without fixed-point rounding. The partition, the adjacency matrix and the trajectory stay private.
+
+`ZkSystem::prove` checks that the witness satisfies the circuit before proving. A false statement returns an error instead of a proof.
 
 The `CircuitType` enum also lists `Connectedness` and `Custom`, which have no circuit here.
 
@@ -71,8 +75,9 @@ Property tests use `proptest`.
 
 ## Known limitations
 
-- **Three circuits do not prove their metric.** `ModularityCircuit`, `SmallWorldnessCircuit` and `RichClubCircuit` enforce only a trivial constraint (`x == x`). They compute no metric, so a valid proof from these circuits does not show that the claimed value is correct. Do not use them to certify anything.
-- **Circuit review is pending.** Treat every circuit as unreviewed until its constraints are checked against an independent reference implementation, including the two circuits marked above.
+- **Small-worldness is not implemented.** It needs characteristic path length, which means verifying shortest paths in-circuit. Until that exists, the type is refused rather than given a placeholder.
+- **Circuits are not independently reviewed.** The tests compare the circuits with native computations, including a known modularity value (two triangles give Q = 0.5). That is not an audit. Have the constraints reviewed before relying on the proofs.
+- **Fixed circuit shape.** Keys are bound to the node count (and the series length for aggregates). A key set up for one size cannot prove a graph of another size.
 - **Key files are not managed.** `load_keys` reads keys from paths you supply. Store proving keys securely. The workspace `.gitignore` excludes proving-key artifacts.
 
 ## Related

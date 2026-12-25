@@ -21,6 +21,16 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - ZK track completed in Phase 0 and carried forward as a non-blocking Phase 1 export path.
 - Verified-export code path made optional so the standard query path does not depend on proving machinery.
 
+### Fixed
+
+- `ModularityCircuit` and `RichClubCircuit` now enforce their statements. Previously they enforced only `x == x`, so their proofs did not show the metric was correct.
+- `SmallWorldnessCircuit` is no longer given placeholder constraints. Setup, proving and verification refuse the type with `UnsupportedCircuit`.
+- Adjacency entries in `EdgeCountCircuit` and the other graph circuits are boolean witnesses, so the prover cannot place non-bit values in the matrix.
+- `SimulationAggregateCircuit` binds `n` to the witness length. Before, `n` was not constrained.
+- `ZkSystem::prove` checks satisfiability first and returns `ProofGenerationError` for a false statement, instead of panicking inside Groth16.
+- `ModularityCircuit::from_graph` and `RichClubCircuit::from_graph` compute the public statement from a graph and reject self-loops and asymmetric matrices.
+
 ### Known gaps
 
-- The modularity, small-worldness and rich-club circuits enforce placeholder constraints and do not prove their metrics yet.
+- Small-worldness is not implemented.
+- Circuits have not been independently reviewed.
