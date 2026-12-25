@@ -141,7 +141,6 @@ mod tests {
 
     fn attenuated_node_scoped_token() -> (CapabilityToken, RootKeyPair) {
         let root = RootKeyPair::generate();
-        let verifier = tpt_cerebrum_capability::CapabilityVerifier::new(root.clone());
 
         let broad = CapabilityToken::new_root(
             "researcher_1".to_string(),
@@ -162,7 +161,7 @@ mod tests {
                 None,
                 Some(vec!["tau_diffusion_l".to_string()]),
                 Duration::from_secs(1800),
-                verifier.verifying_key(),
+                root.signing_key(),
             )
             .unwrap();
         (scoped, root)

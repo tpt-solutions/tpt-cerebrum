@@ -1,23 +1,24 @@
 //! tpt-cerebrum-capability: Custom capability-token cryptosystem
 //!
-//! Implements Ed25519-signed capability tokens with HMAC-chained caveats for attenuation.
-//! Tokens are short-lived with refresh capability, and support revocation via nonce-based lists.
+//! Implements Ed25519-signed capability tokens.
+//!
+//! Every token carries an Ed25519 signature by the root key over all of its
+//! security-relevant fields. Attenuation produces a child token that is signed
+//! by the root key as well, so a holder cannot widen a token without the root key.
+//! Tokens are short-lived, and revocation is nonce-based.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
-use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
-use hmac::{Hmac, Mac};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use parking_lot::RwLock;
 use rand::rngs::OsRng;
 use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use subtle::ConstantTimeEq;
 use thiserror::Error;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -46,8 +47,9 @@ pub enum CapabilityError {
     Base64Error(#[from] base64::DecodeError),
 }
 
-/// Type alias for HMAC-SHA256
-type HmacSha256 = Hmac<Sha256>;
+/// Domain separator prefixed to every signed token payload, so a root signature
+/// over some other structure can never be replayed as a capability signature.
+const SIGNING_DOMAIN: &[u8] = b"tpt-cerebrum/capability/v2\0";
 
 /// Resource/data-class taxonomy (extensible registry)
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -202,7 +204,11 @@ pub struct Scope {
     pub node_scope: Option<Vec<String>>,
 }
 
-/// Capability token with Ed25519 signature and HMAC-chained caveats
+/// Capability token signed with the root Ed25519 key.
+///
+/// The signature covers every field except `revoked` and `signature` itself
+/// (see [`CapabilityToken::signing_bytes`]). `revoked` is not signed because
+/// revocation is tracked server-side in the revocation list.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CapabilityToken {
     /// Unique token identifier (nonce)
@@ -223,16 +229,32 @@ pub struct CapabilityToken {
     pub expiry_ns: i64,
     /// Parent token ID (for attenuation chain)
     pub parent_token_id: Option<String>,
-    /// Caveat: HMAC of parent token's caveat + this token's constraints
-    pub caveat: String,
     /// Issued timestamp
     pub issued_at_ns: i64,
-    /// Revoked flag
+    /// Revoked flag (server-side state; not covered by the signature)
     pub revoked: bool,
+    /// Base64url Ed25519 signature by the root key over [`CapabilityToken::signing_bytes`]
+    pub signature: String,
+}
+
+/// Borrowed view of the fields covered by the signature. Field order is fixed by
+/// this struct definition, so the serialized bytes are deterministic.
+#[derive(Serialize)]
+struct SignedFields<'a> {
+    token_id: &'a str,
+    subject: &'a str,
+    resource_class: &'a DataClass,
+    cohort_scope: Option<&'a str>,
+    dataset_scope: Option<&'a str>,
+    node_scope: Option<&'a [String]>,
+    action: &'a Action,
+    expiry_ns: i64,
+    parent_token_id: Option<&'a str>,
+    issued_at_ns: i64,
 }
 
 impl CapabilityToken {
-    /// Create a new root capability token (signed by root key)
+    /// Create a new root capability token, signed by the root key
     pub fn new_root(
         subject: String,
         resource_class: DataClass,
@@ -246,10 +268,7 @@ impl CapabilityToken {
         let expiry = now + ttl.as_nanos() as i64;
         let token_id = Uuid::new_v4().to_string();
 
-        // Root token has no parent, caveat is HMAC of token_id with root key
-        let caveat = Self::compute_caveat(None, &token_id, &root_key.verifying_key())?;
-
-        Ok(Self {
+        let mut token = Self {
             token_id,
             subject,
             resource_class,
@@ -259,13 +278,43 @@ impl CapabilityToken {
             action,
             expiry_ns: expiry,
             parent_token_id: None,
-            caveat,
             issued_at_ns: now,
             revoked: false,
-        })
+            signature: String::new(),
+        };
+        token.signature = Self::sign(&token, root_key)?;
+        Ok(token)
     }
 
-    /// Attenuate (derive) a narrower child token without re-signing by root key
+    /// Canonical bytes covered by the signature: a domain separator followed by
+    /// the JSON encoding of [`SignedFields`].
+    fn signing_bytes(&self) -> Result<Vec<u8>> {
+        let fields = SignedFields {
+            token_id: &self.token_id,
+            subject: &self.subject,
+            resource_class: &self.resource_class,
+            cohort_scope: self.cohort_scope.as_deref(),
+            dataset_scope: self.dataset_scope.as_deref(),
+            node_scope: self.node_scope.as_deref(),
+            action: &self.action,
+            expiry_ns: self.expiry_ns,
+            parent_token_id: self.parent_token_id.as_deref(),
+            issued_at_ns: self.issued_at_ns,
+        };
+        let mut bytes = SIGNING_DOMAIN.to_vec();
+        bytes.extend(serde_json::to_vec(&fields)?);
+        Ok(bytes)
+    }
+
+    /// Sign the token's signed fields with the root key
+    fn sign(token: &Self, root_key: &SigningKey) -> Result<String> {
+        let sig = root_key.sign(&token.signing_bytes()?);
+        Ok(URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+    }
+
+    /// Attenuate (derive) a narrower child token. The child is signed by the root
+    /// key, so attenuation requires the root signing key and is performed by the
+    /// service that holds it, not by the token holder.
     pub fn attenuate(
         &self,
         resource_class: Option<DataClass>,
@@ -274,10 +323,10 @@ impl CapabilityToken {
         dataset_scope: Option<String>,
         node_scope: Option<Vec<String>>,
         ttl: Duration,
-        root_verifying_key: &VerifyingKey,
+        root_key: &SigningKey,
     ) -> Result<Self> {
-        // Verify parent token is valid
-        self.verify(root_verifying_key)?;
+        // The parent must be a valid, root-signed, unexpired, unrevoked token
+        self.verify(&root_key.verifying_key())?;
 
         // Check attenuation rules
         let new_resource = resource_class.unwrap_or_else(|| self.resource_class.clone());
@@ -331,10 +380,7 @@ impl CapabilityToken {
         let expiry = (now + ttl.as_nanos() as i64).min(self.expiry_ns); // Cannot exceed parent expiry
         let token_id = Uuid::new_v4().to_string();
 
-        // Compute new caveat: HMAC(parent_caveat || new_constraints)
-        let caveat = Self::compute_caveat(Some(&self.caveat), &token_id, root_verifying_key)?;
-
-        Ok(Self {
+        let mut child = Self {
             token_id,
             subject: self.subject.clone(),
             resource_class: new_resource,
@@ -344,28 +390,28 @@ impl CapabilityToken {
             action: new_action,
             expiry_ns: expiry,
             parent_token_id: Some(self.token_id.clone()),
-            caveat,
             issued_at_ns: now,
             revoked: false,
-        })
+            signature: String::new(),
+        };
+        child.signature = Self::sign(&child, root_key)?;
+        Ok(child)
     }
 
-    /// Compute HMAC caveat for token chaining
-    fn compute_caveat(parent_caveat: Option<&str>, token_id: &str, key: &VerifyingKey) -> Result<String> {
-        let mut mac = HmacSha256::new_from_slice(key.as_bytes())
-            .context("Invalid key length for HMAC")?;
-
-        if let Some(parent) = parent_caveat {
-            mac.update(parent.as_bytes());
-        }
-        mac.update(token_id.as_bytes());
-
-        let result = mac.finalize().into_bytes();
-        Ok(URL_SAFE_NO_PAD.encode(result))
-    }
-
-    /// Verify token signature and caveat chain
+    /// Verify the root signature, then expiry and revocation.
+    ///
+    /// The signature is checked first so that a tampered token is reported as
+    /// [`CapabilityError::InvalidSignature`] regardless of its other fields.
     pub fn verify(&self, root_verifying_key: &VerifyingKey) -> Result<()> {
+        let sig_bytes = URL_SAFE_NO_PAD
+            .decode(&self.signature)
+            .map_err(|_| CapabilityError::InvalidSignature)?;
+        let signature = Signature::from_slice(&sig_bytes)
+            .map_err(|_| CapabilityError::InvalidSignature)?;
+        root_verifying_key
+            .verify_strict(&self.signing_bytes()?, &signature)
+            .map_err(|_| CapabilityError::InvalidSignature)?;
+
         // Check expiry
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         if now > self.expiry_ns {
@@ -377,27 +423,6 @@ impl CapabilityToken {
         if self.revoked {
             return Err(CapabilityError::Revoked.into());
         }
-
-        // Verify caveat chain
-        self.verify_caveat_chain(root_verifying_key)?;
-
-        Ok(())
-    }
-
-    /// Verify the HMAC caveat chain
-    fn verify_caveat_chain(&self, root_verifying_key: &VerifyingKey) -> Result<()> {
-        // For root tokens, caveat is HMAC(token_id)
-        // For attenuated tokens, caveat is HMAC(parent_caveat || token_id)
-        // We can't fully verify without the parent token, but we can verify
-        // the structure is consistent
-
-        // In a full implementation, we'd walk the chain. For now, verify
-        // the current caveat could have been produced from the parent.
-        // This is a simplified check - production would need parent token lookup.
-
-        // Verify the caveat format is valid base64
-        URL_SAFE_NO_PAD.decode(&self.caveat)
-            .context("Invalid caveat encoding")?;
 
         Ok(())
     }
@@ -695,7 +720,7 @@ impl CapabilityVerifier {
             scope.dataset,
             scope.node_scope,
             Duration::from_secs(3600),
-            self.root_key.verifying_key(),
+            self.root_key.signing_key(),
         )
     }
 
@@ -858,7 +883,7 @@ mod tests {
             None,
             None,
             Duration::from_secs(1800),
-            service.verifying_key(),
+            root_key.signing_key(),
         ).unwrap();
 
         assert_eq!(child.action, Action::Read);
@@ -888,7 +913,7 @@ mod tests {
             None,
             None,
             Duration::from_secs(1800),
-            service.verifying_key(),
+            root_key.signing_key(),
         );
 
         assert!(result.is_err());
@@ -956,14 +981,18 @@ mod tests {
         assert!(service.verify_token(&token).is_err());
     }
 
-    /// Forged/expired capability token must be rejected. Here we take a validly
-    /// issued token, corrupt a byte of its serialized form (simulating a forged
-    /// or tampered credential), and assert the verifier never accepts it.
+    /// Re-encode a token after editing its JSON, so tests can tamper with a
+    /// single field while leaving the signature untouched.
+    fn tamper(token: &CapabilityToken, edit: impl FnOnce(&mut serde_json::Value)) -> CapabilityToken {
+        let mut value = serde_json::to_value(token).unwrap();
+        edit(&mut value);
+        serde_json::from_value(value).unwrap()
+    }
+
     #[test]
-    fn test_forged_signature_rejected() {
+    fn test_tampered_fields_rejected() {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key, Duration::from_secs(3600));
-
         let token = service.issue_token(
             "researcher_1".to_string(),
             DataClass::EegRaw,
@@ -974,18 +1003,103 @@ mod tests {
         ).unwrap();
         assert!(service.verify_token(&token).is_ok());
 
-        // Corrupt the last character of the serialized token so the embedded
-        // Ed25519 signature no longer matches the signed payload.
-        let mut serialized = token.to_string().unwrap();
-        let last = serialized.pop().unwrap();
-        let flipped = if last == 'A' { 'B' } else { 'A' };
-        serialized.push(flipped);
+        // Widening the action, the cohort, or the expiry must each invalidate the signature.
+        let widened_action = tamper(&token, |v| v["action"] = serde_json::json!("Admin"));
+        let widened_cohort = tamper(&token, |v| v["cohort_scope"] = serde_json::json!("cohort_2"));
+        let extended_expiry = tamper(&token, |v| {
+            v["expiry_ns"] = serde_json::json!(token.expiry_ns + 1_000_000_000_000)
+        });
+        for forged in [&widened_action, &widened_cohort, &extended_expiry] {
+            let err = service.verify_token(forged).unwrap_err();
+            assert!(
+                matches!(err.downcast_ref::<CapabilityError>(), Some(CapabilityError::InvalidSignature)),
+                "tampered token must fail with InvalidSignature, got {err}"
+            );
+        }
+    }
 
-        let accepted = match CapabilityToken::from_string(&serialized) {
-            Ok(forged) => service.verify_token(&forged).is_ok(),
-            Err(_) => false, // failed to even parse the tampered token
-        };
-        assert!(!accepted, "a forged/tampered capability token must be rejected");
+    #[test]
+    fn test_token_from_another_root_rejected() {
+        let issuer = CapabilityService::new(RootKeyPair::generate(), Duration::from_secs(3600));
+        let other = CapabilityService::new(RootKeyPair::generate(), Duration::from_secs(3600));
+
+        let token = issuer.issue_token(
+            "researcher_1".to_string(),
+            DataClass::EegRaw,
+            Action::Read,
+            None,
+            None,
+            None,
+        ).unwrap();
+
+        assert!(issuer.verify_token(&token).is_ok());
+        assert!(other.verify_token(&token).is_err());
+    }
+
+    #[test]
+    fn test_forged_attenuation_rejected() {
+        // A holder knows the public root key and the token. They must not be able
+        // to mint a child token that the verifier accepts: the child needs a root signature.
+        let root_key = RootKeyPair::generate();
+        let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
+        let parent = service.issue_token(
+            "researcher_1".to_string(),
+            DataClass::EegRaw,
+            Action::Read,
+            None,
+            None,
+            None,
+        ).unwrap();
+
+        // Attacker copies the parent's signature onto a widened child.
+        let forged = tamper(&parent, |v| {
+            v["token_id"] = serde_json::json!("forged-child");
+            v["parent_token_id"] = serde_json::json!(parent.token_id);
+            v["action"] = serde_json::json!("Admin");
+        });
+        assert!(service.verify_token(&forged).is_err());
+
+        // A child signed with the wrong key is also rejected.
+        let attacker_key = RootKeyPair::generate();
+        let attacker_child = parent
+            .attenuate(None, None, None, None, None, Duration::from_secs(60), root_key.signing_key())
+            .unwrap();
+        assert!(service.verify_token(&attacker_child).is_ok());
+        let by_attacker = CapabilityToken::new_root(
+            "researcher_1".to_string(),
+            DataClass::EegRaw,
+            Action::Admin,
+            Duration::from_secs(60),
+            attacker_key.signing_key(),
+            None,
+            None,
+        ).unwrap();
+        assert!(service.verify_token(&by_attacker).is_err());
+    }
+
+    #[test]
+    fn test_signature_tamper_is_invalid_signature() {
+        let root_key = RootKeyPair::generate();
+        let service = CapabilityService::new(root_key, Duration::from_secs(3600));
+        let token = service.issue_token(
+            "researcher_1".to_string(),
+            DataClass::EegRaw,
+            Action::Read,
+            None,
+            None,
+            None,
+        ).unwrap();
+
+        // Flipping a character of the signature (not a fully-random garbage token)
+        // must be rejected as an invalid signature.
+        let bad = tamper(&token, |v| {
+            let sig = v["signature"].as_str().unwrap().to_string();
+            let mut chars: Vec<char> = sig.chars().collect();
+            chars[0] = if chars[0] == 'A' { 'B' } else { 'A' };
+            v["signature"] = serde_json::json!(chars.into_iter().collect::<String>());
+        });
+        let err = service.verify_token(&bad).unwrap_err();
+        assert!(matches!(err.downcast_ref::<CapabilityError>(), Some(CapabilityError::InvalidSignature)));
     }
 
     /// Phase 4 capability extension: a token can be attenuated to a specific
@@ -1016,7 +1130,7 @@ mod tests {
                 None,
                 Some(vec!["tau_diffusion_l".to_string()]),
                 Duration::from_secs(1800),
-                verifier.verifying_key(),
+                root_key.signing_key(),
             )
             .unwrap();
 
@@ -1032,7 +1146,7 @@ mod tests {
                 None,
                 Some(vec!["tau_diffusion_l".to_string(), "raw_t1_l".to_string()]),
                 Duration::from_secs(1800),
-                verifier.verifying_key(),
+                root_key.signing_key(),
             )
             .is_err());
 

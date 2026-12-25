@@ -17,11 +17,8 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 ed25519-dalek = { workspace = true }
-sha2 = { workspace = true }
-hmac = { workspace = true }
 rand = { workspace = true }
 zeroize = { workspace = true }
-subtle = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 config = { workspace = true }
 figment = { workspace = true }

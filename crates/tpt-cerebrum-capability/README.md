@@ -4,13 +4,14 @@ A custom capability-token system for [tpt-cerebrum](https://github.com/tpt-solut
 
 ## Status
 
-Phase 0 and Phase 1 security foundation. Issuance, scoping and revocation are in place. Attenuation is **not** fully verified yet. See [Known limitations](#known-limitations) before treating attenuated tokens as enforced.
+Phase 0 and Phase 1 security foundation. Every token, root or attenuated, carries an Ed25519 signature by the root key, and verification checks that signature before anything else. Attenuation is performed by the holder of the root signing key (the service), not by token holders. See [Known limitations](#known-limitations).
 
 ## Concepts
 
 - **Root key.** An Ed25519 key pair (`RootKeyPair`) signs root tokens. The API loads it from `CEREBRUM_ROOT_KEY`, or generates an ephemeral one for development.
 - **Scope.** A `Scope` names a `DataClass` and the permitted `Action`s.
-- **Caveats.** Each token carries an HMAC-chained caveat list. Attenuation appends a caveat, so each derived token is no broader than its parent.
+- **Signature.** Each token's `signature` is an Ed25519 signature by the root key over its signed fields (token id, subject, resource class, scopes, action, expiry, parent id and issue time), with a domain separator. `revoked` and `signature` are not signed. Any change to a signed field makes verification fail with `CapabilityError::InvalidSignature`.
+- **Attenuation.** `CapabilityToken::attenuate` derives a narrower child. It checks the parent, rejects widened actions, scopes, or node sets, and signs the child with the root signing key. Because attenuation needs that key, holders cannot narrow tokens offline; they ask the service (`CapabilityVerifier::attenuate`) to do it.
 - **Revocation.** `RevocationList` holds revoked token nonces.
 
 ## What it provides
@@ -48,7 +49,7 @@ let _example = (DataClass::EegRaw, Action::Read);
 ## Dependencies
 
 - Workspace: none.
-- External: `ed25519-dalek`, `hmac`, `sha2`, `rand`, `zeroize`, `subtle`, `base64`, `chrono`, `uuid`, `parking_lot`, `clap`, `config`, `figment`.
+- External: `ed25519-dalek`, `rand`, `zeroize`, `base64`, `chrono`, `uuid`, `parking_lot`, `clap`, `config`, `figment`.
 
 ## Testing
 
@@ -60,8 +61,9 @@ Property tests use `proptest`, and benchmarks use `criterion`.
 
 ## Known limitations
 
-- **Caveat chain is not verified.** `verify_caveat_chain` checks only that the caveat is valid base64. It does not walk the parent chain or recompute the HMAC caveats. Until this is implemented, a holder who edits an attenuated token's caveats may not be detected by this crate. Do not rely on attenuation for enforcement.
-- **Root key loading is simplified.** The source marks PEM handling as simplified. Use a proper PEM parser before deploying with a real root key.
+- **Parent chain is not walked.** Each token is verified against the root key on its own signature. The verifier does not hold the parent token, so it cannot check that a child's `parent_token_id` refers to a real, unrevoked parent. A child remains valid after its parent is revoked until the child expires or is revoked directly.
+- **Attenuation is service-side only.** Narrowing a token requires the root signing key. This is deliberate, but it means holders cannot attenuate offline.
+- **Root key loading is simplified.** `RootKeyPair::from_pem` decodes base64 rather than parsing PEM. Use a proper PEM parser before deploying with a real root key.
 - **Revocation depends on distribution.** `RevocationList` only blocks tokens the verifier has seen as revoked. Keep the list synchronized across verifiers.
 
 ## Related
