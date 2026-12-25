@@ -79,7 +79,7 @@ impl TauDiffusionModel {
     pub fn from_mscg(mscg: &UnifiedMscg, beta: f64) -> Self {
         let n = mscg.structural_adj.rows();
 
-        // Row sums via a manual CSR scatter (sprs 0.6 has no `mul_vec`).
+        // Row sums via a manual CSR scatter over the stored entries.
         let mut row_sums = vec![0.0f64; n];
         for (w, (r, _c)) in mscg.structural_adj.iter() {
             row_sums[r] += *w;

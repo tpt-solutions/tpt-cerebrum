@@ -73,7 +73,7 @@ arrow-flight = "55.0"
 nalgebra = "0.32"
 ndarray = { version = "0.15", features = ["serde"] }
 ndarray-linalg = "0.15"
-sprs = "0.6"
+sprs = { version = "0.11", default-features = false }
 petgraph = "0.6"
 
 # Configuration
