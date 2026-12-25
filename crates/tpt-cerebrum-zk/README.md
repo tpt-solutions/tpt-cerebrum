@@ -58,7 +58,7 @@ use tpt_cerebrum_zk::{ZkConfig, ZkSystem};
 let system = ZkSystem::new(ZkConfig::default());
 ```
 
-Create a circuit, run `setup` once per circuit shape, then `prove` and `verify`. Check `src/lib.rs` for the exact generic bounds.
+Create a circuit, run `setup` for its shape, then `prove` and `verify`. `setup` runs again automatically when the verified-export helpers see a different size. Check `src/lib.rs` for the exact generic bounds.
 
 ## Dependencies
 
@@ -77,7 +77,8 @@ Property tests use `proptest`.
 
 - **Small-worldness is not implemented.** It needs characteristic path length, which means verifying shortest paths in-circuit. Until that exists, the type is refused rather than given a placeholder.
 - **Circuits are not independently reviewed.** The tests compare the circuits with native computations, including a known modularity value (two triangles give Q = 0.5). That is not an audit. Have the constraints reviewed before relying on the proofs.
-- **Fixed circuit shape.** Keys are bound to the node count (and the series length for aggregates). A key set up for one size cannot prove a graph of another size.
+- **One key per circuit type.** Keys are bound to the circuit's constraint count (node count, or series length for aggregates). A key for one size cannot prove another size, and `prove` refuses the mismatch. The verified-export helpers replace the key when the size changes, so proofs made under the previous key no longer verify with this `ZkSystem`.
+- **Setup is not a trusted ceremony.** `setup` samples its randomness inside the calling process, so whoever runs it can in principle forge proofs for that key. Verified exports are therefore only as trustworthy as the party that ran setup. Do not present them as sound to an adversarial verifier until keys come from a multi-party ceremony or the system uses a transparent proof.
 - **Key files are not managed.** `load_keys` reads keys from paths you supply. Store proving keys securely. The workspace `.gitignore` excludes proving-key artifacts.
 
 ## Related

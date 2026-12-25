@@ -92,6 +92,15 @@ pub struct ZkProof {
     pub metadata: HashMap<String, String>,
 }
 
+/// Number of R1CS constraints a circuit produces. Groth16 keys are bound to this shape.
+fn circuit_shape<C: ConstraintSynthesizer<Fr>>(circuit: C) -> Result<usize> {
+    let cs = ConstraintSystem::<Fr>::new_ref();
+    circuit
+        .generate_constraints(cs.clone())
+        .map_err(|e| ZkError::CircuitError(e.to_string()))?;
+    Ok(cs.num_constraints())
+}
+
 /// Circuits that expose their public inputs so proofs can be serialized and
 /// verified without re-synthesizing the constraint system.
 pub trait PublicInputs {
@@ -154,6 +163,9 @@ pub struct KeyPair {
 pub struct ZkSystem {
     config: ZkConfig,
     keys: RwLock<HashMap<CircuitType, KeyPair>>,
+    /// Constraint count of the circuit each key was generated for. `None` when the
+    /// key was loaded from disk, where the circuit shape is not known.
+    key_shapes: RwLock<HashMap<CircuitType, Option<usize>>>,
     proof_cache: RwLock<HashMap<String, ZkProof>>,
 }
 
@@ -163,6 +175,7 @@ impl ZkSystem {
         Self {
             config,
             keys: RwLock::new(HashMap::new()),
+            key_shapes: RwLock::new(HashMap::new()),
             proof_cache: RwLock::new(HashMap::new()),
         }
     }
@@ -174,6 +187,7 @@ impl ZkSystem {
         circuit: C,
     ) -> Result<KeyPair> {
         circuit_type.ensure_implemented()?;
+        let shape = circuit_shape(circuit.clone())?;
         let mut rng = ark_std::rand::thread_rng();
 
         let (pk, vk) = Groth16::<Bn254>::circuit_specific_setup(circuit, &mut rng)
@@ -191,7 +205,26 @@ impl ZkSystem {
         };
 
         self.keys.write().insert(circuit_type, key_pair.clone());
+        self.key_shapes.write().insert(circuit_type, Some(shape));
         Ok(key_pair)
+    }
+
+    /// Run setup for `circuit` unless a key for its exact size is already installed.
+    ///
+    /// Re-running setup for a different size replaces the key for that circuit type,
+    /// so proofs made under the previous key no longer verify against this system.
+    pub fn ensure_key_for<C: ConstraintSynthesizer<Fr> + Clone>(
+        &self,
+        circuit_type: CircuitType,
+        circuit: C,
+    ) -> Result<()> {
+        let shape = circuit_shape(circuit.clone())?;
+        let current = self.key_shapes.read().get(&circuit_type).cloned();
+        let installed = self.keys.read().contains_key(&circuit_type);
+        if !installed || current != Some(Some(shape)) {
+            self.setup(circuit_type, circuit)?;
+        }
+        Ok(())
     }
 
     /// Load keys from disk
@@ -212,6 +245,7 @@ impl ZkSystem {
         };
 
         self.keys.write().insert(circuit_type, key_pair);
+        self.key_shapes.write().insert(circuit_type, None);
         Ok(())
     }
 
@@ -233,6 +267,17 @@ impl ZkSystem {
             .clone()
             .generate_constraints(cs.clone())
             .map_err(|e| ZkError::CircuitError(e.to_string()))?;
+        // A key is bound to one circuit size. Refuse a circuit of another size
+        // rather than letting Groth16 fail on the mismatched constraint shape.
+        if let Some(Some(expected)) = self.key_shapes.read().get(&circuit_type) {
+            if *expected != cs.num_constraints() {
+                return Err(ZkError::ProvingKeyError(format!(
+                    "key for {:?} was generated for {} constraints, circuit has {}; run setup for this size",
+                    circuit_type, expected, cs.num_constraints()
+                ))
+                .into());
+            }
+        }
         if !cs.is_satisfied().map_err(|e| ZkError::CircuitError(e.to_string()))? {
             return Err(ZkError::ProofGenerationError(
                 "witness does not satisfy the circuit; the claimed statement is false".into(),
@@ -964,9 +1009,7 @@ pub mod verified_export {
             expected_count: edge_count,
             num_nodes: adjacency.len(),
         };
-        if !zk.keys.read().contains_key(&CircuitType::EdgeCount) {
-            zk.setup(CircuitType::EdgeCount, circuit.clone())?;
-        }
+        zk.ensure_key_for(CircuitType::EdgeCount, circuit.clone())?;
         let proof = zk.prove(CircuitType::EdgeCount, circuit)?;
         Ok(VerifiedExport {
             circuit_type: CircuitType::EdgeCount,
@@ -1027,9 +1070,7 @@ pub mod verified_export {
             l2_scaled,
         };
 
-        if !zk.keys.read().contains_key(&CircuitType::SimulationAggregate) {
-            zk.setup(CircuitType::SimulationAggregate, circuit.clone())?;
-        }
+        zk.ensure_key_for(CircuitType::SimulationAggregate, circuit.clone())?;
         let proof = zk.prove(CircuitType::SimulationAggregate, circuit)?;
 
         Ok(VerifiedSimulationAggregate {
@@ -1272,5 +1313,43 @@ mod tests {
         // Each bundle verifies against its own proof.
         assert!(zk.verify(&ea.proof).unwrap());
         assert!(zk.verify(&eb.proof).unwrap());
+    }
+}
+#[cfg(all(test, feature = "verified-export"))]
+mod export_size_tests {
+    use super::verified_export::{export_edge_count, verify_export};
+    use super::*;
+
+    /// Undirected ring on `n` nodes, returned as a symmetric adjacency matrix.
+    fn ring(n: usize) -> Vec<Vec<bool>> {
+        let mut adj = vec![vec![false; n]; n];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            adj[i][j] = true;
+            adj[j][i] = true;
+        }
+        adj
+    }
+
+    fn edge_count(adj: &[Vec<bool>]) -> usize {
+        let n = adj.len();
+        (0..n)
+            .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
+            .filter(|&(i, j)| adj[i][j])
+            .count()
+    }
+
+    #[test]
+    fn export_edge_count_works_across_graph_sizes_in_one_system() {
+        let zk = ZkSystem::new(ZkConfig::default());
+        // Sizes change between calls; the key must follow the size rather than
+        // staying bound to the first graph.
+        for n in [4usize, 6, 4] {
+            let adj = ring(n);
+            let count = edge_count(&adj);
+            let export = export_edge_count(&zk, "subject", &adj, count)
+                .unwrap_or_else(|e| panic!("export for n={n} failed: {e}"));
+            assert!(verify_export(&zk, &export).unwrap(), "n={n} export did not verify");
+        }
     }
 }

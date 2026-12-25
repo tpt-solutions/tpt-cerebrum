@@ -23,6 +23,7 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 
 ### Fixed
 
+- The verified-export helpers kept one key per circuit type, so a second export with a different graph size failed to prove. They now set up a key for each size, and `prove` returns an error when a circuit's size does not match its key.
 - `ModularityCircuit` and `RichClubCircuit` now enforce their statements. Previously they enforced only `x == x`, so their proofs did not show the metric was correct.
 - `SmallWorldnessCircuit` is no longer given placeholder constraints. Setup, proving and verification refuse the type with `UnsupportedCircuit`.
 - Adjacency entries in `EdgeCountCircuit` and the other graph circuits are boolean witnesses, so the prover cannot place non-bit values in the matrix.
@@ -34,3 +35,4 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 
 - Small-worldness is not implemented.
 - Circuits have not been independently reviewed.
+- `setup` samples randomness in the calling process, so the party that runs setup could forge proofs for that key. Verified exports are not sound against an adversarial verifier until keys come from a multi-party ceremony or a transparent proof system.
