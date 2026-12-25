@@ -11,21 +11,12 @@ use std::path::Path as FsPath;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::{
-    extract::{Extension, Path, Query, State},
-    http::{HeaderMap, StatusCode},
-    middleware,
-    response::{IntoResponse, Json},
-    routing::{get, post},
-    Router,
+use crate::web::{
+    get, post, App, AppOptions, Extension, HeaderMap, IntoResponse, Json, Path, Query, Request,
+    Response, Router, State, StatusCode,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tower::ServiceBuilder;
-use tower_http::{
-    cors::{Any, CorsLayer},
-    trace::TraceLayer,
-};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -40,6 +31,9 @@ use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, QueryResult, ChannelType}
 use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, GraphMetrics as StoreGraphMetrics, Subgraph};
 use tpt_cerebrum_federation::{FederatedAuditReconciler, ReconciliationReport};
 use tpt_cerebrum_soma::{MockSomaClient, SomaClient, SomaCrossScaleQuery, SomaRequest, SomaResponse};
+
+/// Minimal HTTP routing and extractors over hyper.
+pub mod web;
 
 /// API configuration
 #[derive(Debug, Clone)]
@@ -111,12 +105,11 @@ impl AppState {
 }
 
 /// Create the API router
-pub fn create_router(config: &ApiConfig, state: AppState) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(config.cors_origins.clone().into_iter().map(|o| o.parse().unwrap()).collect::<Vec<_>>())
-        .allow_methods(Any)
-        .allow_headers(Any)
-        .allow_credentials(true);
+pub fn create_router(config: &ApiConfig, state: AppState) -> App<AppState> {
+    let options = AppOptions {
+        cors_origins: config.cors_origins.clone(),
+        max_body_size: config.max_body_size,
+    };
 
     Router::new()
         // Health check
@@ -185,9 +178,8 @@ pub fn create_router(config: &ApiConfig, state: AppState) -> Router {
         .route("/soma/query", post(soma_query))
         // Metrics
         .route("/metrics", get(prometheus_metrics))
-        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
-        .layer(ServiceBuilder::new().layer(TraceLayer::new_for_http()).layer(cors))
-        .with_state(state)
+        .guard(authorize)
+        .into_app(state, options)
 }
 
 /// Health check endpoint
@@ -199,61 +191,42 @@ async fn health_check() -> impl IntoResponse {
     }))
 }
 
-/// Authentication middleware
-async fn auth_middleware(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    mut request: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
-) -> Result<axum::response::Response, StatusCode> {
-    // Internal monitoring/health endpoints are reachable without a capability
-    // token so the scheduled audit-integrity job and Prometheus scraper can poll
-    // them. All data-plane routes still require a valid token.
-    match request.uri().path() {
-        "/health" | "/metrics" | "/audit/integrity" => {
-            return Ok(next.run(request).await);
-        }
+/// Capability guard run before every matched route.
+///
+/// Internal monitoring and health endpoints are reachable without a token so the
+/// scheduled audit-integrity job and the Prometheus scraper can poll them. All other
+/// routes require a valid token in the `Authorization: Bearer` header, which is then
+/// attached to the request as an [`CapabilityToken`] extension.
+fn authorize(request: &mut Request, state: &AppState) -> std::result::Result<(), Response> {
+    match request.path() {
+        "/health" | "/metrics" | "/audit/integrity" => return Ok(()),
         _ => {}
     }
 
-    // Extract capability token from Authorization header
-    let auth_header = headers
+    let token_str = request
+        .headers()
         .get("authorization")
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "));
 
-    let token = match auth_header {
-        Some(token_str) => {
-            // Parse token (in practice, would deserialize from base64/JSON)
-            match CapabilityToken::from_base64(token_str) {
-                Ok(t) => t,
-                Err(_) => {
-                    log_denied(&state, "parse_error");
-                    return Err(StatusCode::UNAUTHORIZED);
-                }
-            }
-        }
-        None => {
-            log_denied(&state, "missing_token");
-            return Err(StatusCode::UNAUTHORIZED);
+    let Some(token_str) = token_str else {
+        log_denied(state, "missing_token");
+        return Err(StatusCode::UNAUTHORIZED.into_response());
+    };
+    let token = match CapabilityToken::from_base64(token_str) {
+        Ok(token) => token,
+        Err(_) => {
+            log_denied(state, "parse_error");
+            return Err(StatusCode::UNAUTHORIZED.into_response());
         }
     };
-
-    // Verify token
-    if let Err(_) = state.capability_verifier.verify(&token) {
-        log_denied(&state, "invalid_token");
-        return Err(StatusCode::UNAUTHORIZED);
+    if state.capability_verifier.verify(&token).is_err() {
+        log_denied(state, "invalid_token");
+        return Err(StatusCode::UNAUTHORIZED.into_response());
     }
 
-    // Add token to request extensions
-    request.extensions_mut().insert(token);
-
-    Ok(next.run(request).await)
-}
-
-/// Extract token from request extensions
-fn get_token(request: &axum::http::Request<axum::body::Body>) -> Option<CapabilityToken> {
-    request.extensions().get::<CapabilityToken>().cloned()
+    request.parts.extensions.insert(token);
+    Ok(())
 }
 
 /// Single choke-point audit write for a denied authentication attempt. Every
@@ -834,7 +807,7 @@ async fn download_volumetric(
     State(state): State<AppState>,
     Path(object_id): Path<String>,
     Query(params): Query<DownloadVolumetricParams>,
-) -> Result<axum::response::Response, ApiError> {
+) -> Result<Response, ApiError> {
     let metadata = state.volumetric.get_metadata(&object_id)
         .ok_or(ApiError::NotFound("Volumetric object not found".to_string()))?;
     
@@ -1000,9 +973,7 @@ async fn query_audit(
 }
 
 async fn check_audit_integrity(
-    Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
-    _request: axum::http::Request<axum::body::Body>,
 ) -> Result<Json<AuditIntegrityResponse>, ApiError> {
     let valid = state.audit_ledger.verify_chain().await?;
     if valid {
@@ -1150,10 +1121,7 @@ async fn prometheus_metrics(
             .unwrap()
             .as_secs()
     );
-    axum::response::Response::builder()
-        .header("Content-Type", "text/plain; version=0.0.4")
-        .body(metrics)
-        .unwrap()
+    crate::web::respond(StatusCode::OK, "text/plain; version=0.0.4", metrics)
 }
 
 // ========================================================================
@@ -2371,7 +2339,7 @@ pub enum ApiError {
 }
 
 impl IntoResponse for ApiError {
-    fn into_response(self) -> axum::response::Response {
+    fn into_response(self) -> Response {
         let (status, message): (StatusCode, String) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized".to_string()),
             ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
@@ -2398,11 +2366,9 @@ impl IntoResponse for ApiError {
 
 // Main entry point
 pub async fn serve(config: ApiConfig, state: AppState) -> Result<()> {
+    let addr = config.addr.clone();
     let app = create_router(&config, state);
-    let listener = tokio::net::TcpListener::bind(&config.addr).await?;
-    info!("API server listening on {}", config.addr);
-    axum::serve(listener, app).await?;
-    Ok(())
+    crate::web::serve_app(&addr, app).await
 }
 
 #[cfg(test)]

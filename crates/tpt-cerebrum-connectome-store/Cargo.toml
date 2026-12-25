@@ -47,5 +47,4 @@ smallvec = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
-criterion = { workspace = true }
 tempfile = { workspace = true }

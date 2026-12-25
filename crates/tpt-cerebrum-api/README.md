@@ -1,6 +1,6 @@
 # tpt-cerebrum-api
 
-The HTTP layer of [tpt-cerebrum](https://github.com/tpt-solutions/tpt-cerebrum). It builds an [axum](https://crates.io/crates/axum) router over every domain crate and ships the `tpt-cerebrum-api` binary, which constructs all modules from environment variables and serves the router.
+The HTTP layer of [tpt-cerebrum](https://github.com/tpt-solutions/tpt-cerebrum). It builds a router over every domain crate, using a small layer on [hyper](https://crates.io/crates/hyper) 1.x and ships the `tpt-cerebrum-api` binary, which constructs all modules from environment variables and serves the router.
 
 ## Status
 
@@ -66,7 +66,7 @@ The API depends on every domain crate: `tpt-cerebrum-core`, `-capability`, `-aud
 cargo test -p tpt-cerebrum-api
 ```
 
-Route tests use `axum-test`, and property tests use `proptest`.
+Route tests call the router directly and over a local socket (see the `web` module), and property tests use `proptest`.
 
 ## Known limitations
 

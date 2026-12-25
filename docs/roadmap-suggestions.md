@@ -8,7 +8,7 @@ not commitments.
 ## API & developer experience
 
 - **OpenAPI / generated client SDKs.** The `tpt-cerebrum-api` router is described
-  with `axum` route attributes but does not yet emit an OpenAPI document. Adding
+  with the router's route definitions but does not yet emit an OpenAPI document. Adding
   `utoipa` (or a hand-written `openapi.json`) would let us generate typed
   TypeScript/Python clients and a Swagger UI, replacing the hand-written curl
   examples in the README.

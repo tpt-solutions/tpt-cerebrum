@@ -85,7 +85,6 @@ clap = { version = "4.4", features = ["derive", "env", "string"] }
 
 # Testing
 proptest = "1.0"
-criterion = { version = "0.5", features = ["html_reports"] }
 
 # no_std support
 heapless = "0.7"

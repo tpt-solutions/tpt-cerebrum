@@ -26,7 +26,7 @@ genuine ZK-SNARK track as a non-blocking parallel R&D effort.
 ```
                          ┌─────────────────────────────────────────┐
    Browser / SPA  ─────▶ │  tpt-cerebrum-api  (single binary)       │
-   (React + deck.gl)     │   - axum HTTP router                     │
+   (React + deck.gl)     │   - hyper HTTP router                    │
                          │   - capability auth + audit middleware   │
                          │   - domain modules: nexus / chronos /     │
                          │     cytos / simulacrum / praxis /         │
