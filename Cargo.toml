@@ -219,3 +219,6 @@ cargo = { level = "warn", priority = -1 }
 #       "clippy::result_unwrap_used",
 #   ]
 # ----------------------------------------------------------------------------
+[patch.crates-io]
+# Local fork of dicom-dump 0.10.0 without colour output (drops owo-colors / supports-color, Apache-2.0-only). See third_party/dicom-dump/FORK.md.
+dicom-dump = { path = "third_party/dicom-dump" }
