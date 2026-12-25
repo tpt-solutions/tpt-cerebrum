@@ -491,9 +491,10 @@ in progress.
   `test_compile.txt`, `tsdb_test.txt`, `vol_test.txt`, `ws_check.txt`, `ws_test.txt`,
   `ws_test_bg.txt`, `zk_build.txt`)
 - [x] Fix `.gitignore` patterns to actually match this class of ad-hoc log file going forward
-- [ ] Review/commit the 11 files already modified in the working tree (DICOM defacing region,
+- [x] Review/commit the 11 files already modified in the working tree (DICOM defacing region,
   DSP filter taps, ridge-regression bias, tsdb query-window timestamps) — verified correct,
-  predates this remediation pass
+  predates this remediation pass (committed in `6173289`; `cargo check --workspace --all-targets`
+  clean, audit/tsdb/dicom/stream test suites pass)
 
 ### Make the platform actually runnable (highest priority — blocks everything else below)
 - [x] `crates/tpt-cerebrum-api/src/main.rs` + `[[bin]]` target: init `tracing_subscriber`, load
