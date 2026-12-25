@@ -17,12 +17,16 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - `convert_to_zarr` and `read_subvolume` for chunked Zarr access.
 - `VolumetricFormat` covering NIfTI, NIfTI-gzip, DICOM, DICOM directories, MINC and Zarr.
 
+### Fixed
+
+- `convert_to_zarr` wrote zero-filled placeholder data. It now reads the voxels from the NIfTI file and checks their shape against the stored metadata.
+
 ### Changed
 
 - Volumetric updates and the platform-runnable storage fixes.
 
 ### Known gaps
 
-- `convert_to_zarr` writes zero-filled placeholder data instead of the NIfTI voxels.
+- `convert_to_zarr` supports NIfTI and gzipped NIfTI input only; other formats return an error.
 - MINC parsing is not implemented.
 - DICOM series metadata and NIfTI affine extraction are simplified.

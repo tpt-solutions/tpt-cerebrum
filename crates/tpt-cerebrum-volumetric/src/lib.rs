@@ -12,16 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use aws_config::BehaviorVersion;
-use aws_sdk_s3::config::Region;
-use aws_sdk_s3::primitives::ByteStream;
-use aws_sdk_s3::Client as S3Client;
 use blake3::Hasher as Blake3Hasher;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use dicom::object::{open_file, OpenFileOptions};
 use hex;
-use nifti::{NiftiObject, InMemNiftiVolume};
+use nifti::{InMemNiftiObject, IntoNdArray, NiftiObject};
 use object_store::path::Path as ObjectPath;
 use object_store::ObjectStore;
 use parking_lot::RwLock;
@@ -36,6 +32,9 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 use zip::ZipArchive;
 
+pub mod s3;
+use s3::S3Client;
+
 /// Errors for volumetric operations
 #[derive(Error, Debug)]
 pub enum VolumetricError {
@@ -46,7 +45,7 @@ pub enum VolumetricError {
     #[error("Checksum mismatch: expected {expected}, got {actual}")]
     ChecksumMismatch { expected: String, actual: String },
     #[error("S3 error: {0}")]
-    S3Error(#[from] aws_sdk_s3::Error),
+    S3Error(#[from] s3::S3Error),
     #[error("Object store error: {0}")]
     ObjectStoreError(#[from] object_store::Error),
     #[error("IO error: {0}")]
@@ -55,6 +54,10 @@ pub enum VolumetricError {
     DicomError(#[from] Box<dyn std::error::Error + Send + Sync>),
     #[error("NIfTI error: {0}")]
     NiftiError(#[from] nifti::NiftiError),
+    #[error("Volume shape mismatch: {0}")]
+    ShapeMismatch(String),
+    #[error("Unsupported volume format: {0}")]
+    UnsupportedFormat(String),
     #[error("ZIP error: {0}")]
     ZipError(#[from] zip::result::ZipError),
     #[error("Configuration error: {0}")]
@@ -142,7 +145,7 @@ impl Default for VolumetricConfig {
 /// The volumetric store
 pub struct VolumetricStore {
     config: VolumetricConfig,
-    s3_client: S3Client,
+    s3: S3Client,
     object_store: Arc<dyn ObjectStore>,
     metadata_index: RwLock<HashMap<String, VolumetricMetadata>>,
 }
@@ -150,28 +153,32 @@ pub struct VolumetricStore {
 impl VolumetricStore {
     /// Create a new volumetric store
     pub async fn new(config: VolumetricConfig) -> Result<Self> {
-        // Build S3 client
-        let mut s3_config = aws_config::defaults(BehaviorVersion::latest())
-            .region(Region::new(config.region.clone()));
+        // Build the S3 client (path-style, SigV4; see src/s3.rs). Credentials come from the
+        // config, falling back to the standard AWS environment variables.
+        let endpoint = config
+            .endpoint
+            .clone()
+            .unwrap_or_else(|| format!("https://s3.{}.amazonaws.com", config.region));
+        let access_key = config
+            .access_key
+            .clone()
+            .or_else(|| std::env::var("AWS_ACCESS_KEY_ID").ok())
+            .ok_or_else(|| VolumetricError::ConfigError(
+                "S3 access key not set (access_key or AWS_ACCESS_KEY_ID)".to_string(),
+            ))?;
+        let secret_key = config
+            .secret_key
+            .clone()
+            .or_else(|| std::env::var("AWS_SECRET_ACCESS_KEY").ok())
+            .ok_or_else(|| VolumetricError::ConfigError(
+                "S3 secret key not set (secret_key or AWS_SECRET_ACCESS_KEY)".to_string(),
+            ))?;
+        let s3 = S3Client::new(&endpoint, &config.region, &access_key, &secret_key)?;
 
-        if let Some(endpoint) = &config.endpoint {
-            s3_config = s3_config.endpoint_url(endpoint);
+        // Create the bucket if it does not exist. An existing bucket is not an error here.
+        if let Err(e) = s3.create_bucket(&config.bucket).await {
+            debug!("create_bucket {}: {}", config.bucket, e);
         }
-
-        if let (Some(access_key), Some(secret_key)) = (&config.access_key, &config.secret_key) {
-            s3_config = s3_config.credentials_provider(
-                aws_sdk_s3::config::Credentials::new(access_key, secret_key, None, None, "static")
-            );
-        }
-
-        let s3_config = s3_config.load().await;
-        let s3_client = S3Client::new(&s3_config);
-
-        // Create bucket if it doesn't exist
-        let _ = s3_client.create_bucket()
-            .bucket(&config.bucket)
-            .send()
-            .await;
 
         // Create object store
         let object_store: Arc<dyn ObjectStore> = if config.endpoint.is_some() {
@@ -183,7 +190,7 @@ impl VolumetricStore {
 
         let store = Self {
             config,
-            s3_client,
+            s3,
             object_store,
             metadata_index: RwLock::new(HashMap::new()),
         };
@@ -217,12 +224,7 @@ impl VolumetricStore {
         let (shape, voxel_size, affine) = self.parse_metadata(&contents, format, file_path).await?;
 
         // Upload to S3
-        self.s3_client.put_object()
-            .bucket(&self.config.bucket)
-            .key(&key)
-            .body(ByteStream::from(contents))
-            .send()
-            .await?;
+        self.s3.put_object(&self.config.bucket, &key, Bytes::from(contents)).await?;
 
         let metadata = VolumetricMetadata {
             object_id: object_id.clone(),
@@ -256,13 +258,7 @@ impl VolumetricStore {
 
         let key = BucketLayout::raw_key(&metadata.subject_id, &metadata.session_id, object_id, metadata.format);
 
-        let response = self.s3_client.get_object()
-            .bucket(&self.config.bucket)
-            .key(&key)
-            .send()
-            .await?;
-
-        let data = response.body.collect().await?.into_bytes();
+        let data = self.s3.get_object(&self.config.bucket, &key).await?;
 
         // Verify checksum
         let computed = Self::compute_checksum(&data);
@@ -305,10 +301,19 @@ impl VolumetricStore {
         let file_path = temp_dir.path().join(format!("input.{}", metadata.format.extension()));
         self.download(object_id, &file_path).await?;
 
-        // Load NIfTI data - simplified for compilation
-        let data = vec![0.0f32; 256 * 256 * 128]; // Placeholder data
-        // let nifti = nifti::InMemNiftiVolume::from_file(&file_path)?;
-        // let data = nifti.into().context("Failed to read NIfTI data")?;
+        // Load the voxel data. Only NIfTI input is read here; other formats are
+        // rejected rather than being replaced with placeholder values.
+        let data = match metadata.format {
+            VolumetricFormat::Nifti | VolumetricFormat::NiftiGz => {
+                read_nifti_f32(&file_path, metadata.shape)?
+            }
+            other => {
+                return Err(VolumetricError::UnsupportedFormat(format!(
+                    "conversion to Zarr from {other:?} is not implemented"
+                ))
+                .into())
+            }
+        };
 
         // Create Zarr array
         let zarr_id = Uuid::new_v4().to_string();
@@ -327,11 +332,12 @@ impl VolumetricStore {
         };
 
         let meta_json = serde_json::to_vec(&zarr_meta)?;
-        self.s3_client.put_object()
-            .bucket(&self.config.bucket)
-            .key(&BucketLayout::zarr_array_meta_key(&metadata.subject_id, &metadata.session_id, &zarr_id))
-            .body(ByteStream::from(meta_json))
-            .send()
+        self.s3
+            .put_object(
+                &self.config.bucket,
+                &BucketLayout::zarr_array_meta_key(&metadata.subject_id, &metadata.session_id, &zarr_id),
+                Bytes::from(meta_json),
+            )
             .await?;
 
         // Write chunks
@@ -381,14 +387,9 @@ impl VolumetricStore {
             for cy in chunks_y.clone() {
                 for cz in chunks_z.clone() {
                     let chunk_key = format!("{}/{}/{}/{}", zarr_key, cx, cy, cz);
-                    let response = self.s3_client.get_object()
-                        .bucket(&self.config.bucket)
-                        .key(&chunk_key)
-                        .send()
-                        .await;
+                    let response = self.s3.get_object(&self.config.bucket, &chunk_key).await;
 
-                    if let Ok(resp) = response {
-                        let data = resp.body.collect().await?.into_bytes();
+                    if let Ok(data) = response {
                         let decompressed = self.decompress_zarr_chunk(&data)?;
                         // Copy relevant portion to result
                         // (simplified - full implementation would handle chunk boundaries)
@@ -497,12 +498,7 @@ impl VolumetricStore {
                     let compressed = self.compress_zarr_chunk(&chunk_data)?;
 
                     let chunk_key = format!("{}/{}/{}/{}", zarr_key, cx, cy, cz);
-                    self.s3_client.put_object()
-                        .bucket(&self.config.bucket)
-                        .key(&chunk_key)
-                        .body(ByteStream::from(compressed))
-                        .send()
-                        .await?;
+                    self.s3.put_object(&self.config.bucket, &chunk_key, Bytes::from(compressed)).await?;
                 }
             }
         }
@@ -574,12 +570,7 @@ impl VolumetricStore {
     async fn persist_metadata(&self, metadata: &VolumetricMetadata) -> Result<()> {
         let key = BucketLayout::raw_meta_key(&metadata.subject_id, &metadata.session_id, &metadata.object_id);
         let json = serde_json::to_vec(metadata)?;
-        self.s3_client.put_object()
-            .bucket(&self.config.bucket)
-            .key(&key)
-            .body(ByteStream::from(json))
-            .send()
-            .await?;
+        self.s3.put_object(&self.config.bucket, &key, Bytes::from(json)).await?;
         Ok(())
     }
 }
@@ -706,5 +697,113 @@ mod tests {
             BucketLayout::zarr_meta_key("subj01", "ses1", "z1"),
             "subj01/ses1/zarr/z1.meta.json"
         );
+    }
+}
+
+/// Read a 3-D NIfTI volume into a flat `f32` buffer in C (x, y, z) order.
+///
+/// Fails if the file is not 3-D or its dimensions differ from `expected`, so a
+/// mismatch between the stored metadata and the file cannot silently produce
+/// a Zarr array with the wrong contents.
+fn read_nifti_f32(path: &Path, expected: [usize; 3]) -> Result<Vec<f32>> {
+    let object = InMemNiftiObject::from_file(path)?;
+    let volume = object.into_volume();
+    let array = volume.to_ndarray::<f32>()?;
+
+    if array.ndim() != 3 {
+        return Err(VolumetricError::ShapeMismatch(format!(
+            "expected a 3-D NIfTI volume, found {} dimensions",
+            array.ndim()
+        ))
+        .into());
+    }
+    let actual = [array.shape()[0], array.shape()[1], array.shape()[2]];
+    if actual != expected {
+        return Err(VolumetricError::ShapeMismatch(format!(
+            "file has shape {actual:?} but metadata records {expected:?}"
+        ))
+        .into());
+    }
+
+    // `iter()` visits elements in logical row-major order regardless of memory layout.
+    Ok(array.iter().copied().collect())
+}
+
+#[cfg(test)]
+mod nifti_read_tests {
+    use super::*;
+
+    /// Write a minimal little-endian NIfTI-1 single file with `f32` voxels.
+    fn write_nifti(path: &Path, dims: [i16; 3], voxels: &[f32]) {
+        let mut hdr = vec![0u8; 348];
+        hdr[0..4].copy_from_slice(&348i32.to_le_bytes());
+        let dim = [3i16, dims[0], dims[1], dims[2], 1, 1, 1, 1];
+        for (i, d) in dim.iter().enumerate() {
+            hdr[40 + i * 2..42 + i * 2].copy_from_slice(&d.to_le_bytes());
+        }
+        hdr[70..72].copy_from_slice(&16i16.to_le_bytes()); // datatype: FLOAT32
+        hdr[72..74].copy_from_slice(&32i16.to_le_bytes()); // bitpix
+        hdr[108..112].copy_from_slice(&352f32.to_le_bytes()); // vox_offset
+        hdr[344..348].copy_from_slice(b"n+1\0");
+        let mut bytes = hdr;
+        bytes.extend_from_slice(&[0u8; 4]); // header extension flag
+        for v in voxels {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn reads_voxels_in_c_order_over_xyz() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vol.nii");
+        // NIfTI stores x fastest: file index = x + nx*y + nx*ny*z. Element (x, y, z)
+        // therefore has value x + 2*y + 6*z, and the reader returns elements in
+        // C order over (x, y, z), so z varies fastest in the output.
+        let file_values: Vec<f32> = (0..24).map(|i| i as f32).collect();
+        write_nifti(&path, [2, 3, 4], &file_values);
+
+        let mut expected = Vec::new();
+        for x in 0..2 {
+            for y in 0..3 {
+                for z in 0..4 {
+                    expected.push((x + 2 * y + 6 * z) as f32);
+                }
+            }
+        }
+
+        let read = read_nifti_f32(&path, [2, 3, 4]).unwrap();
+        assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn reads_gzipped_nifti() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("vol.nii");
+        let voxels: Vec<f32> = (0..24).map(|i| i as f32).collect();
+        write_nifti(&plain, [2, 3, 4], &voxels);
+
+        let gz_path = dir.path().join("vol.nii.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::fs::File::create(&gz_path).unwrap(),
+            flate2::Compression::default(),
+        );
+        encoder.write_all(&std::fs::read(&plain).unwrap()).unwrap();
+        encoder.finish().unwrap();
+
+        let from_plain = read_nifti_f32(&plain, [2, 3, 4]).unwrap();
+        let from_gz = read_nifti_f32(&gz_path, [2, 3, 4]).unwrap();
+        assert_eq!(from_gz, from_plain);
+    }
+
+    #[test]
+    fn rejects_shape_mismatch_with_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vol.nii");
+        write_nifti(&path, [2, 3, 4], &vec![0.0; 24]);
+
+        let err = read_nifti_f32(&path, [4, 3, 2]).unwrap_err();
+        assert!(err.to_string().contains("shape"), "unexpected error: {err}");
     }
 }

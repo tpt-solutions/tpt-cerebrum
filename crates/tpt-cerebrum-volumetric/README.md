@@ -4,7 +4,7 @@ Object storage for volumetric neuroimaging in [tpt-cerebrum](https://github.com/
 
 ## Status
 
-Phase 1. Upload, download, metadata and key layout are implemented. The NIfTI-to-Zarr conversion path is **not** complete, and it currently writes placeholder data. See [Known limitations](#known-limitations) before using `convert_to_zarr`.
+Phase 1. Upload, download, metadata and key layout are implemented. `convert_to_zarr` reads NIfTI and gzipped NIfTI volumes and rejects other formats. See [Known limitations](#known-limitations) before relying on the Zarr output.
 
 ## What it provides
 
@@ -25,7 +25,7 @@ Phase 1. Upload, download, metadata and key layout are implemented. The NIfTI-to
 
 ## Configuration
 
-`VolumetricConfig` holds the bucket and endpoint settings, and `VolumetricConfig::default()` provides defaults. The project README lists `MINIO_*` environment variables for MinIO, but no code in this workspace reads them. Set the endpoint and credentials through `VolumetricConfig` until that is wired up.
+`VolumetricConfig` holds the bucket and endpoint settings, and `VolumetricConfig::default()` provides defaults. The API builds this config from the `MINIO_*` environment variables (see the project README). Other callers set the endpoint and credentials through `VolumetricConfig` directly.
 
 ## Usage
 
@@ -55,7 +55,7 @@ Property tests use `proptest`.
 
 ## Known limitations
 
-- **Zarr conversion writes placeholder data.** `convert_to_zarr` creates the array metadata and chunks, but it fills them with zeros instead of the decoded NIfTI voxels. The NIfTI read is commented out in the source. Do not use the Zarr output as a derivative of the raw volume until this is fixed.
+- **Zarr conversion supports NIfTI only.** `convert_to_zarr` reads `.nii` and `.nii.gz` files and returns an error for DICOM and MINC. A volume whose dimensions differ from its stored metadata is rejected. The Zarr writer is tested only by this crate's own tests, so check the output with a standard Zarr reader before using it.
 - **MINC is not implemented.** The `Minc` format is declared. Converting `.mnc` files to NIfTI first is the workaround.
 - **Parts of the DICOM and NIfTI metadata code are simplified.** DICOM series metadata parsing and NIfTI affine extraction are marked as simplified in the source. Verify the affine on a known volume before relying on it for spatial work.
 - **Sub-volume reads are simplified.** The source notes that a full implementation would handle chunk boundaries, so check results at chunk edges.
