@@ -177,15 +177,7 @@ pub struct Izhikevich {
 impl Default for Izhikevich {
     fn default() -> Self {
         // Regular spiking (RS) type.
-        Self {
-            a: 0.02,
-            b: 0.2,
-            c: -65.0,
-            d: 8.0,
-            i_ext: 5.0,
-            v_peak: 30.0,
-            v_reset: -65.0,
-        }
+        Self { a: 0.02, b: 0.2, c: -65.0, d: 8.0, i_ext: 5.0, v_peak: 30.0, v_reset: -65.0 }
     }
 }
 
@@ -219,13 +211,7 @@ pub struct SpikingNetwork {
 
 impl SpikingNetwork {
     pub fn new(neurons: Vec<Izhikevich>, dt: f64) -> Self {
-        Self {
-            neurons,
-            weights: None,
-            coupling_gain: 0.0,
-            dt,
-            record_every: 0,
-        }
+        Self { neurons, weights: None, coupling_gain: 0.0, dt, record_every: 0 }
     }
 
     /// Simulate the network for `duration_s`, resolving synaptic coupling
@@ -240,12 +226,8 @@ impl SpikingNetwork {
         for (i, neu) in self.neurons.iter().enumerate() {
             v[i] = neu.c;
         }
-        let mut u: Vec<f64> = self
-            .neurons
-            .iter()
-            .enumerate()
-            .map(|(i, neu)| neu.b * v[i])
-            .collect();
+        let mut u: Vec<f64> =
+            self.neurons.iter().enumerate().map(|(i, neu)| neu.b * v[i]).collect();
 
         let mut spike_times: Vec<Vec<f64>> = vec![Vec::new(); n];
         let mut voltage_traces: Vec<Vec<(f64, f64)>> = vec![Vec::new(); n];
@@ -278,14 +260,8 @@ impl SpikingNetwork {
                 // The Izhikevich equations are in millisecond time units, so the
                 // per-step interval is `dt * 1000` ms (dt is stored in seconds).
                 let h_ms = self.dt * 1000.0;
-                let traj = integrate_fixed(
-                    &local,
-                    FixedMethod::RungeKutta4,
-                    0.0,
-                    &state,
-                    h_ms,
-                    h_ms,
-                );
+                let traj =
+                    integrate_fixed(&local, FixedMethod::RungeKutta4, 0.0, &state, h_ms, h_ms);
                 let last = traj.last().unwrap();
                 v[i] = last.1[0];
                 u[i] = last.1[1];
@@ -306,12 +282,6 @@ impl SpikingNetwork {
             }
         }
 
-        SpikingOutput {
-            spike_times,
-            voltage_traces,
-            lfp_proxy: lfp,
-            duration_s,
-            steps,
-        }
+        SpikingOutput { spike_times, voltage_traces, lfp_proxy: lfp, duration_s, steps }
     }
 }

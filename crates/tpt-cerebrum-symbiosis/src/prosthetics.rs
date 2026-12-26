@@ -7,19 +7,16 @@
 //! pseudo-inverse of the preference matrix) to recover the percept from
 //! recorded electrode responses — the sensing half of a bidirectional implant.
 
-use tpt_math_linalg_dense::DMatrix;
 use ndarray::Array1;
 use serde::{Deserialize, Serialize};
+use tpt_math_linalg_dense::DMatrix;
 
 /// Population-vector encoding: `drive_e = dot(preference_e, stimulus)`.
 ///
 /// `preferences[e]` is electrode `e`'s preferred stimulus direction (same
 /// dimensionality as `stimulus`).
 pub fn population_vector_encode(stimulus: &[f32], preferences: &[Vec<f32>]) -> Vec<f32> {
-    preferences
-        .iter()
-        .map(|p| p.iter().zip(stimulus.iter()).map(|(a, b)| a * b).sum())
-        .collect()
+    preferences.iter().map(|p| p.iter().zip(stimulus.iter()).map(|(a, b)| a * b).sum()).collect()
 }
 
 /// Recover the percept from electrode drives via the Moore-Penrose
@@ -48,13 +45,15 @@ fn pseudo_inverse(m: &DMatrix<f64>) -> DMatrix<f64> {
     if r >= c {
         // (M^T M + λI)^-1 M^T
         let gram = mt.clone() * m.clone();
-        let reg = DMatrix::<f64>::from_fn(c, c, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
+        let reg =
+            DMatrix::<f64>::from_fn(c, c, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
         let inv = reg.inverse().unwrap_or_else(|_| DMatrix::zeros(c, c));
         inv * mt
     } else {
         // M^T (M M^T + λI)^-1
         let gram = m.clone() * mt.clone();
-        let reg = DMatrix::<f64>::from_fn(r, r, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
+        let reg =
+            DMatrix::<f64>::from_fn(r, r, |i, j| gram[(i, j)] + if i == j { 1e-3 } else { 0.0 });
         let inv = reg.inverse().unwrap_or_else(|_| DMatrix::zeros(r, r));
         mt * inv
     }
@@ -75,11 +74,7 @@ pub struct NeuroprostheticResult {
 pub fn model_bidirectional(stimulus: &[f32], preferences: &[Vec<f32>]) -> NeuroprostheticResult {
     let drive = population_vector_encode(stimulus, preferences);
     let recon = decode_percept(&drive, preferences);
-    let err = stimulus
-        .iter()
-        .zip(recon.iter())
-        .map(|(a, b)| (a - b).powi(2))
-        .sum::<f32>()
+    let err = stimulus.iter().zip(recon.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f32>()
         / stimulus.len().max(1) as f32;
     NeuroprostheticResult {
         stimulus_dim: stimulus.len(),

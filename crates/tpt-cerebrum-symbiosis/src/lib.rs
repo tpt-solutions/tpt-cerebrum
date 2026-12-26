@@ -21,12 +21,14 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CerebrumCore, CapabilityToken};
-use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, ChannelType};
-use tpt_cerebrum_stream::{StreamProcessor, StreamConfig, ChannelConfig, ChannelUnit, SamplePacket};
-use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricConfig};
-use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
 use tpt_cerebrum_audit::AuditOutcome;
+use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
+use tpt_cerebrum_stream::{
+    ChannelConfig, ChannelUnit, SamplePacket, StreamConfig, StreamProcessor,
+};
+use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, TimeSeriesDb};
+use tpt_cerebrum_volumetric::{VolumetricConfig, VolumetricStore};
 
 /// Errors for symbiosis operations
 #[derive(Error, Debug)]
@@ -88,11 +90,11 @@ pub struct NeuromodulationConfig {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NeuromodulationModality {
-    DBS,      // Deep Brain Stimulation
-    TMS,      // Transcranial Magnetic Stimulation
-    TDCS,     // Transcranial Direct Current Stimulation
-    TACS,     // Transcranial Alternating Current Stimulation
-    FUS,      // Focused Ultrasound
+    DBS,  // Deep Brain Stimulation
+    TMS,  // Transcranial Magnetic Stimulation
+    TDCS, // Transcranial Direct Current Stimulation
+    TACS, // Transcranial Alternating Current Stimulation
+    FUS,  // Focused Ultrasound
     Optogenetics,
 }
 
@@ -183,15 +185,17 @@ impl SymbiosisModule {
         config: BciDecoderConfig,
         neural_data: &[SamplePacket],
     ) -> Result<BciDecodingResult> {
-        self.core.verify_and_audit(
-            token,
-            "neuropixels_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("bci:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "neuropixels_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("bci:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let start = Instant::now();
 
@@ -226,9 +230,8 @@ impl SymbiosisModule {
         } else {
             // No calibration supplied: fit a demonstration decoder where the
             // first `dim` channels are assumed to drive the kinematics directly.
-            let kin_vals: Vec<f32> = (0..dim)
-                .map(|d| neural.get((0, d)).copied().unwrap_or(0.0))
-                .collect();
+            let kin_vals: Vec<f32> =
+                (0..dim).map(|d| neural.get((0, d)).copied().unwrap_or(0.0)).collect();
             let kin = Array2::from_shape_vec((1, dim), kin_vals)
                 .map_err(|e| SymbiosisError::BciDecodingError(e.to_string()))?;
             bci::RidgeDecoder::calibrate(&neural, &kin, 1e-2)
@@ -256,24 +259,22 @@ impl SymbiosisModule {
         subject_id: &str,
         config: NeuromodulationConfig,
     ) -> Result<ElectricFieldResult> {
-        self.core.verify_and_audit(
-            token,
-            "structural_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("neuromod:{}:{}", subject_id, config.modality as u8)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "structural_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("neuromod:{}:{}", subject_id, config.modality as u8)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         // Best-effort quasi-static monopole solver (see `field` module). The
         // patient-specific FEM refinement via `config.patient_anatomy_path` is
         // the intended follow-on, not performed here.
-        let sigma = config
-            .parameters
-            .get("conductivity")
-            .copied()
-            .unwrap_or(0.3); // S/m, ~grey matter
+        let sigma = config.parameters.get("conductivity").copied().unwrap_or(0.3); // S/m, ~grey matter
         let current = config.parameters.get("current").copied().unwrap_or(1.0);
         let half_extent = config.parameters.get("extent").copied().unwrap_or(20.0);
         let step = config.parameters.get("step").copied().unwrap_or(2.0);
@@ -291,23 +292,12 @@ impl SymbiosisModule {
             return_pos[2] -= 30.0;
         }
         let electrodes = vec![
-            field::Electrode {
-                position: config.target_coordinates,
-                current,
-            },
-            field::Electrode {
-                position: return_pos,
-                current: -current,
-            },
+            field::Electrode { position: config.target_coordinates, current },
+            field::Electrode { position: return_pos, current: -current },
         ];
 
-        let (points, mags) = field::sample_grid(
-            &config.target_coordinates,
-            half_extent,
-            step,
-            &electrodes,
-            sigma,
-        );
+        let (points, mags) =
+            field::sample_grid(&config.target_coordinates, half_extent, step, &electrodes, sigma);
 
         // Per-voxel field vector components for the result matrix.
         let n = points.len();
@@ -341,11 +331,8 @@ impl SymbiosisModule {
         })?;
 
         let activated_volume_mm3 = activated as f32 * voxel_vol;
-        let target_coverage = if target_region > 0 {
-            target_activated as f32 / target_region as f32
-        } else {
-            0.0
-        };
+        let target_coverage =
+            if target_region > 0 { target_activated as f32 / target_region as f32 } else { 0.0 };
         let mean_field = if n > 0 { sum_mag / n as f32 } else { 0.0 };
         let peak_field = mags.iter().cloned().fold(0.0f32, f32::max);
 
@@ -378,15 +365,17 @@ impl SymbiosisModule {
         subject_id: &str,
         config: NeuroprostheticsConfig,
     ) -> Result<()> {
-        self.core.verify_and_audit(
-            token,
-            "simulation_output",
-            "write",
-            None,
-            Some(subject_id),
-            Some(&format!("neuroprosthetic:{}:{}", subject_id, config.device_type as u8)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "simulation_output",
+                "write",
+                None,
+                Some(subject_id),
+                Some(&format!("neuroprosthetic:{}:{}", subject_id, config.device_type as u8)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         // Build a population-vector preference matrix from the electrode array
         // geometry: each electrode prefers the direction of its position in the
@@ -435,10 +424,7 @@ mod tests {
     #[test]
     fn test_field_decays_with_distance() {
         // Single +1 A monopole at origin in unit-conductivity medium.
-        let electrodes = vec![field::Electrode {
-            position: [0.0, 0.0, 0.0],
-            current: 1.0,
-        }];
+        let electrodes = vec![field::Electrode { position: [0.0, 0.0, 0.0], current: 1.0 }];
         let m1 = field::field_magnitude(&[1.0, 0.0, 0.0], &electrodes, 1.0);
         let m2 = field::field_magnitude(&[2.0, 0.0, 0.0], &electrodes, 1.0);
         // E ~ 1/r^2, so doubling distance should cut the magnitude ~4x.
@@ -452,14 +438,8 @@ mod tests {
     fn test_bipolar_field_nonzero_at_midpoint() {
         // Anode at origin (+1), cathode at (0,0,10) (-1); field at midpoint.
         let electrodes = vec![
-            field::Electrode {
-                position: [0.0, 0.0, 0.0],
-                current: 1.0,
-            },
-            field::Electrode {
-                position: [0.0, 0.0, 10.0],
-                current: -1.0,
-            },
+            field::Electrode { position: [0.0, 0.0, 0.0], current: 1.0 },
+            field::Electrode { position: [0.0, 0.0, 10.0], current: -1.0 },
         ];
         let e = field::field(&[0.0, 0.0, 5.0], &electrodes, 1.0);
         let mag = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();

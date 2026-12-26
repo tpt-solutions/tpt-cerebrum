@@ -104,14 +104,7 @@ pub struct AdaptiveConfig {
 
 impl Default for AdaptiveConfig {
     fn default() -> Self {
-        Self {
-            abs_tol: 1e-6,
-            rel_tol: 1e-4,
-            h0: 1e-2,
-            h_min: 1e-9,
-            h_max: 1.0,
-            safety: 0.9,
-        }
+        Self { abs_tol: 1e-6, rel_tol: 1e-4, h0: 1e-2, h_min: 1e-9, h_max: 1.0, safety: 0.9 }
     }
 }
 
@@ -222,15 +215,14 @@ pub fn integrate_adaptive<S: OdeSystem>(
         system.deriv(t + A5 * h, &y_tmp, &mut k5);
         // k6
         for i in 0..n {
-            y_tmp[i] = y[i]
-                + h * (A61 * k1[i] + A62 * k2[i] + A63 * k3[i] + A64 * k4[i] + A65 * k5[i]);
+            y_tmp[i] =
+                y[i] + h * (A61 * k1[i] + A62 * k2[i] + A63 * k3[i] + A64 * k4[i] + A65 * k5[i]);
         }
         system.deriv(t + A6 * h, &y_tmp, &mut k6);
 
         // 4th- and 5th-order solutions.
         for i in 0..n {
-            y_4[i] = y[i]
-                + h * (B4_1 * k1[i] + B4_3 * k3[i] + B4_4 * k4[i] + B4_5 * k5[i]);
+            y_4[i] = y[i] + h * (B4_1 * k1[i] + B4_3 * k3[i] + B4_4 * k4[i] + B4_5 * k5[i]);
             y_5[i] = y[i]
                 + h * (B5_1 * k1[i] + B5_3 * k3[i] + B5_4 * k4[i] + B5_5 * k5[i] + B5_6 * k6[i]);
             let scal = cfg.abs_tol + cfg.rel_tol * y[i].abs();
@@ -253,8 +245,7 @@ pub fn integrate_adaptive<S: OdeSystem>(
         }
 
         if max_err > 0.0 && max_err.is_finite() {
-            let factor =
-                (cfg.safety * (1.0 / max_err).powf(0.2)).clamp(0.1, 5.0);
+            let factor = (cfg.safety * (1.0 / max_err).powf(0.2)).clamp(0.1, 5.0);
             h *= factor;
         }
         if h > cfg.h_max {

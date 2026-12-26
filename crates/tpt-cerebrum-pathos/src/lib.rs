@@ -23,10 +23,10 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CerebrumCore, CapabilityToken};
-use tpt_cerebrum_connectome_store::{ConnectomeStore, NodeType, EdgeType};
-use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
 use tpt_cerebrum_audit::AuditOutcome;
+use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
+use tpt_cerebrum_connectome_store::{ConnectomeStore, EdgeType, NodeType};
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 
 /// Errors for pathos operations
 #[derive(Error, Debug)]
@@ -134,15 +134,17 @@ impl PathosModule {
         subject_id: &str,
         config: ProteopathyConfig,
     ) -> Result<ProteopathyResult> {
-        self.core.verify_and_audit(
-            token,
-            "simulation_output",
-            "write",
-            None,
-            Some(subject_id),
-            Some(&format!("proteopathy:{}:{}", subject_id, config.protein as u8)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "simulation_output",
+                "write",
+                None,
+                Some(subject_id),
+                Some(&format!("proteopathy:{}:{}", subject_id, config.protein as u8)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         // Load the structural connectome (macro-scale adjacency) and its region
         // ordering from the custom connectome-store.
@@ -153,11 +155,8 @@ impl PathosModule {
         let ids = store.node_ids();
 
         // Resolve seed region names to matrix indices.
-        let index_of: HashMap<&str, usize> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id): (usize, &String)| (id.as_str(), i))
-            .collect();
+        let index_of: HashMap<&str, usize> =
+            ids.iter().enumerate().map(|(i, id): (usize, &String)| (id.as_str(), i)).collect();
         let mut seed_indices = Vec::new();
         for seed in &config.seed_regions {
             match index_of.get(seed.as_str()) {
@@ -189,10 +188,8 @@ impl PathosModule {
         for step in &out.history {
             flat.extend_from_slice(step);
         }
-        let concentration_over_time =
-            Array2::from_shape_vec((n_steps, n_regions), flat).map_err(|e| {
-                PathosError::ProteopathyError(format!("result reshape failed: {e}"))
-            })?;
+        let concentration_over_time = Array2::from_shape_vec((n_steps, n_regions), flat)
+            .map_err(|e| PathosError::ProteopathyError(format!("result reshape failed: {e}")))?;
 
         let final_burden = ids
             .iter()
@@ -227,15 +224,17 @@ impl PathosModule {
         subject_id: &str,
         chronological_age: f32,
     ) -> Result<BrainAgeResult> {
-        self.core.verify_and_audit(
-            token,
-            "structural_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("brainage:{}", subject_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "structural_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("brainage:{}", subject_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let store = self.core.connectome_store();
         let regions = store.get_nodes_by_type(NodeType::Region);
@@ -244,12 +243,26 @@ impl PathosModule {
         let mut suvr = Vec::new();
         for r in &regions {
             vols.push(r.attributes.volume_mm3.unwrap_or(0.0));
-            thickness.push(r.attributes.custom.get("cortical_thickness").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0));
-            suvr.push(r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0));
+            thickness.push(
+                r.attributes
+                    .custom
+                    .get("cortical_thickness")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0),
+            );
+            suvr.push(
+                r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0),
+            );
         }
-        let mean_vol = if vols.is_empty() { 0.0 } else { vols.iter().sum::<f32>() / vols.len() as f32 };
-        let mean_thick = if thickness.is_empty() { 0.0 } else { thickness.iter().sum::<f32>() / thickness.len() as f32 };
-        let mean_suvr = if suvr.is_empty() { 0.0 } else { suvr.iter().sum::<f32>() / suvr.len() as f32 };
+        let mean_vol =
+            if vols.is_empty() { 0.0 } else { vols.iter().sum::<f32>() / vols.len() as f32 };
+        let mean_thick = if thickness.is_empty() {
+            0.0
+        } else {
+            thickness.iter().sum::<f32>() / thickness.len() as f32
+        };
+        let mean_suvr =
+            if suvr.is_empty() { 0.0 } else { suvr.iter().sum::<f32>() / suvr.len() as f32 };
         // Normalize volume to ~[-1,1] by dividing by a reference 10_000 mm^3.
         let features = [mean_vol / 10_000.0, mean_thick, 0.0, mean_suvr];
 
@@ -276,21 +289,25 @@ impl PathosModule {
         tumor_type: TumorType,
         tumor_center: [f32; 3], // MNI coordinates
     ) -> Result<TumorInfiltrationResult> {
-        self.core.verify_and_audit(
-            token,
-            "structural_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("tumor:{}:{}", subject_id, tumor_type as u8)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "structural_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("tumor:{}:{}", subject_id, tumor_type as u8)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let store = self.core.connectome_store();
         let regions = store
             .get_nodes_by_type(NodeType::Region)
             .into_iter()
-            .filter_map(|n| n.attributes.coordinates_mni.map(|mni| oncology::RegionSite { id: n.id, mni }))
+            .filter_map(|n| {
+                n.attributes.coordinates_mni.map(|mni| oncology::RegionSite { id: n.id, mni })
+            })
             .collect::<Vec<_>>();
         let tracts = store
             .get_edges_by_type(EdgeType::StructuralTract)
@@ -302,7 +319,8 @@ impl PathosModule {
             })
             .collect::<Vec<_>>();
 
-        let mut res = oncology::model_tumor_infiltration(&regions, &tracts, &tumor_center, tumor_type);
+        let mut res =
+            oncology::model_tumor_infiltration(&regions, &tracts, &tumor_center, tumor_type);
         res.subject_id = subject_id.to_string();
         Ok(res)
     }
@@ -315,32 +333,45 @@ impl PathosModule {
         token: &CapabilityToken,
         subject_id: &str,
     ) -> Result<MetabolicResult> {
-        self.core.verify_and_audit(
-            token,
-            "functional_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("metabolic:{}", subject_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "functional_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("metabolic:{}", subject_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let store = self.core.connectome_store();
         let regions = store.get_nodes_by_type(NodeType::Region);
         let mut suv = HashMap::new();
         for r in &regions {
-            let v = r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(|| {
-                // Deterministic reference SUVr from the region id when not supplied.
-                let h: u32 = r.id.bytes().map(|b| b as u32).fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b));
-                (h % 100) as f32 / 100.0 + 0.5
-            });
+            let v =
+                r.attributes.custom.get("suvr").and_then(|v| v.parse::<f32>().ok()).unwrap_or_else(
+                    || {
+                        // Deterministic reference SUVr from the region id when not supplied.
+                        let h: u32 =
+                            r.id.bytes()
+                                .map(|b| b as u32)
+                                .fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b));
+                        (h % 100) as f32 / 100.0 + 0.5
+                    },
+                );
             suv.insert(r.id.clone(), v);
         }
 
         let cmrglc = metabolic::cmrglc_from_suv(&suv, 0.5, 90.0, 0.3);
-        let perfusion: HashMap<String, f32> = cmrglc.iter().map(|(k, &v)| (k.clone(), v * 0.95)).collect();
+        let perfusion: HashMap<String, f32> =
+            cmrglc.iter().map(|(k, &v)| (k.clone(), v * 0.95)).collect();
         let nu = metabolic::neurovascular_uncoupling(&cmrglc, &perfusion);
-        let global = if cmrglc.is_empty() { 0.0 } else { cmrglc.values().sum::<f32>() / cmrglc.len() as f32 };
+        let global = if cmrglc.is_empty() {
+            0.0
+        } else {
+            cmrglc.values().sum::<f32>() / cmrglc.len() as f32
+        };
         let iri = metabolic::insulin_resistance_index(global, 0.3, 90.0);
 
         Ok(MetabolicResult {
@@ -361,29 +392,36 @@ impl PathosModule {
         subject_id: &str,
         target: psychiatric::PsychiatricTarget,
     ) -> Result<f32> {
-        self.core.verify_and_audit(
-            token,
-            "functional_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("psychiatric:{}:{}", subject_id, target as u8)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "functional_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("psychiatric:{}:{}", subject_id, target as u8)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let store = self.core.connectome_store();
         let ids = store.node_ids();
         let n = ids.len();
-        let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id): (usize, &String)| (id.as_str(), i)).collect();
+        let index: HashMap<&str, usize> =
+            ids.iter().enumerate().map(|(i, id): (usize, &String)| (id.as_str(), i)).collect();
         let mut matrix = vec![0.0f32; n * n];
         let mut reference = vec![0.0f32; n * n];
         for e in store.get_edges_by_type(EdgeType::FunctionalConnectivity) {
-            if let (Some(&i), Some(&j)) = (index.get(e.source.as_str()), index.get(e.target.as_str())) {
+            if let (Some(&i), Some(&j)) =
+                (index.get(e.source.as_str()), index.get(e.target.as_str()))
+            {
                 matrix[i * n + j] = e.attributes.weight;
             }
         }
         for e in store.get_edges_by_type(EdgeType::StructuralTract) {
-            if let (Some(&i), Some(&j)) = (index.get(e.source.as_str()), index.get(e.target.as_str())) {
+            if let (Some(&i), Some(&j)) =
+                (index.get(e.source.as_str()), index.get(e.target.as_str()))
+            {
                 reference[i * n + j] = e.attributes.weight;
             }
         }

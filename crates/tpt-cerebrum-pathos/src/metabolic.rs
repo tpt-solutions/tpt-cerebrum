@@ -19,11 +19,8 @@ pub fn cmrglc_from_suv(
     plasma_glucose_mg_dl: f32,
     reference_cmrglc: f32,
 ) -> HashMap<String, f32> {
-    let global_mean = if suv.is_empty() {
-        1.0
-    } else {
-        suv.values().sum::<f32>() / suv.len() as f32
-    };
+    let global_mean =
+        if suv.is_empty() { 1.0 } else { suv.values().sum::<f32>() / suv.len() as f32 };
     let glycemia = (plasma_glucose_mg_dl / 100.0).clamp(0.1, 5.0);
     suv.iter()
         .map(|(k, &v)| {
@@ -51,7 +48,11 @@ pub fn neurovascular_uncoupling(
 
 /// Insulin-resistance index (0..1): how far the global mean CMRglc sits below
 /// the healthy reference, scaled by hyperglycemia.
-pub fn insulin_resistance_index(global_cmrglc: f32, healthy_reference: f32, plasma_glucose_mg_dl: f32) -> f32 {
+pub fn insulin_resistance_index(
+    global_cmrglc: f32,
+    healthy_reference: f32,
+    plasma_glucose_mg_dl: f32,
+) -> f32 {
     if healthy_reference <= 0.0 {
         return 0.0;
     }

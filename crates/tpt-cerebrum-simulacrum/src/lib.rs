@@ -29,8 +29,8 @@ use thiserror::Error;
 use tracing::{info, instrument};
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 use tpt_cerebrum_audit::AuditOutcome;
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 
 /// Errors for simulacrum operations
 #[derive(Error, Debug)]
@@ -125,10 +125,7 @@ pub struct SimulacrumModule {
 impl SimulacrumModule {
     /// Create a new simulacrum module
     pub fn new(core: Arc<CerebrumCore>, default_config: SimulationConfig) -> Self {
-        Self {
-            core,
-            default_config,
-        }
+        Self { core, default_config }
     }
 
     /// Run a biophysical simulation for the requested model type.
@@ -175,15 +172,14 @@ impl SimulacrumModule {
                 let net = biophysical::SpikingNetwork::new(neurons, config.dt_ms as f64 / 1000.0);
                 let out = net.run(duration_s);
                 metadata.insert("n_neurons".to_string(), n.to_string());
-                let spikes_f: Vec<Vec<f32>> = out
-                    .spike_times
-                    .iter()
-                    .map(|s| s.iter().map(|x| *x as f32).collect())
-                    .collect();
+                let spikes_f: Vec<Vec<f32>> =
+                    out.spike_times.iter().map(|s| s.iter().map(|x| *x as f32).collect()).collect();
                 let (rows, cols, flat) = flatten_traces(&out.voltage_traces);
-                let vtrace = Array2::from_shape_vec((rows, cols), flat)
-                    .context("voltage trace shape")?;
-                let lfp_arr = Array1::from(out.lfp_proxy.iter().map(|(_, v)| *v as f32).collect::<Vec<f32>>());
+                let vtrace =
+                    Array2::from_shape_vec((rows, cols), flat).context("voltage trace shape")?;
+                let lfp_arr = Array1::from(
+                    out.lfp_proxy.iter().map(|(_, v)| *v as f32).collect::<Vec<f32>>(),
+                );
                 (Some(spikes_f), Some(vtrace), Some(lfp_arr))
             }
             ModelType::NeuralMass | ModelType::MeanField => {
@@ -264,11 +260,7 @@ impl SimulacrumModule {
             .await?;
 
         let base = biophysical::HodgkinHuxley::default();
-        let fit_model = diff_bridge::HhRateFit {
-            target_rate_hz,
-            duration_s: 1.0,
-            base_hh: base,
-        };
+        let fit_model = diff_bridge::HhRateFit { target_rate_hz, duration_s: 1.0, base_hh: base };
         let cfg = diff_bridge::GradDescentConfig {
             learning_rate: 2.0,
             max_iters: 200,
@@ -368,10 +360,7 @@ impl SimulacrumModule {
 
         let mut layer = predictive_coding::PredictiveCodingLayer::new(8, 4, 42);
         layer.nonlinear = false; // linear PC: well-posed for the scaffold
-        let f64_data: Vec<Array1<f64>> = dataset
-            .iter()
-            .map(|a| a.mapv(|x| x as f64))
-            .collect();
+        let f64_data: Vec<Array1<f64>> = dataset.iter().map(|a| a.mapv(|x| x as f64)).collect();
         let energy = layer.learn(&f64_data);
         Ok(energy)
     }
@@ -489,7 +478,8 @@ mod tests {
                 dydt[0] = -2.0 * y[0];
             }
         }
-        let traj = ode::integrate_fixed(&Lin, ode::FixedMethod::RungeKutta4, 0.0, &[1.0], 1.0, 0.01);
+        let traj =
+            ode::integrate_fixed(&Lin, ode::FixedMethod::RungeKutta4, 0.0, &[1.0], 1.0, 0.01);
         let last = traj.last().unwrap().1[0];
         assert!((last - (-2.0f64).exp()).abs() < 1e-6, "got {last}");
     }
@@ -505,11 +495,7 @@ mod tests {
                 dydt[0] = -2.0 * y[0];
             }
         }
-        let cfg = ode::AdaptiveConfig {
-            rel_tol: 1e-9,
-            abs_tol: 1e-11,
-            ..Default::default()
-        };
+        let cfg = ode::AdaptiveConfig { rel_tol: 1e-9, abs_tol: 1e-11, ..Default::default() };
         let traj = ode::integrate_adaptive(&Lin, 0.0, &[1.0], 1.0, &cfg);
         let last = traj.last().unwrap().1[0];
         assert!((last - (-2.0f64).exp()).abs() < 1e-4, "got {last}");
@@ -555,9 +541,8 @@ mod tests {
     fn test_predictive_coding_learns() {
         let mut layer = predictive_coding::PredictiveCodingLayer::new(4, 2, 1);
         layer.nonlinear = false;
-        let data: Vec<Array1<f64>> = (0..20)
-            .map(|_| Array1::from_vec(vec![0.5, -0.3, 0.8, -0.1]))
-            .collect();
+        let data: Vec<Array1<f64>> =
+            (0..20).map(|_| Array1::from_vec(vec![0.5, -0.3, 0.8, -0.1])).collect();
         let e0 = layer.learn(&data);
         let e1 = layer.learn(&data);
         assert!(e1 <= e0 + 1e-9, "energy should not increase: {e0} -> {e1}");

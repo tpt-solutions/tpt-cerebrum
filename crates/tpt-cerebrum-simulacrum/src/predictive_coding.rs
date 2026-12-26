@@ -48,14 +48,7 @@ impl PredictiveCodingLayer {
         };
         let v = Array2::from_shape_fn((hidden_dim, input_dim), |_| rnd(0.4));
         let w = Array2::from_shape_fn((input_dim, hidden_dim), |_| rnd(0.4));
-        Self {
-            v,
-            w,
-            nonlinear: true,
-            learn_rate: 0.01,
-            infer_steps: 50,
-            infer_rate: 0.1,
-        }
+        Self { v, w, nonlinear: true, learn_rate: 0.01, infer_steps: 50, infer_rate: 0.1 }
     }
 
     fn activation(&self, x: f64) -> f64 {

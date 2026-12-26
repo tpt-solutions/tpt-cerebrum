@@ -28,8 +28,8 @@ use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 use tpt_cerebrum_audit::AuditOutcome;
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 
 /// Errors for praxis operations
 #[derive(Error, Debug)]
@@ -163,7 +163,8 @@ impl PraxisModule {
 
         for (i, feature) in data.feature_names.iter().enumerate() {
             let channel_id = format!("behavioral_{}", feature);
-            let timestamps_ns: Vec<i64> = data.timestamps.iter().map(|t| (t * 1e9) as i64).collect();
+            let timestamps_ns: Vec<i64> =
+                data.timestamps.iter().map(|t| (t * 1e9) as i64).collect();
             let values: Vec<f32> = data.data.column(i).to_vec();
             write_session.write(&channel_id, &timestamps_ns, &values)?;
         }
@@ -197,7 +198,9 @@ impl PraxisModule {
         // Pivot: for each bodypart, collect (t, x) and (t, y) channels.
         let mut by_part: HashMap<&str, (Vec<i64>, Vec<f32>, Vec<f32>)> = HashMap::new();
         for row in &table.rows {
-            let entry = by_part.entry(row.bodypart.as_str()).or_insert_with(|| (Vec::new(), Vec::new(), Vec::new()));
+            let entry = by_part
+                .entry(row.bodypart.as_str())
+                .or_insert_with(|| (Vec::new(), Vec::new(), Vec::new()));
             let t_ns = (row.frame as f64 / frame_rate_hz * 1e9) as i64;
             entry.0.push(t_ns);
             entry.1.push(row.x);
@@ -226,8 +229,7 @@ impl PraxisModule {
         let table = deeplabcut::parse_deeplabcut_csv(path)
             .map_err(|e| PraxisError::BehavioralIngestionError(e.to_string()))?;
         let n = table.rows.len();
-        self.ingest_deeplabcut(token, subject_id, session_id, &table, frame_rate_hz)
-            .await?;
+        self.ingest_deeplabcut(token, subject_id, session_id, &table, frame_rate_hz).await?;
         Ok(n)
     }
 
@@ -277,7 +279,14 @@ impl PraxisModule {
 
         let neural = self
             .core
-            .query_time_series(token, subject_id, session_id, neural_channel_ids, start_time, end_time)
+            .query_time_series(
+                token,
+                subject_id,
+                session_id,
+                neural_channel_ids,
+                start_time,
+                end_time,
+            )
             .await
             .map_err(|e| PraxisError::DecodingError(e.to_string()))?;
         let behavioral = self
@@ -398,11 +407,8 @@ mod tests {
     #[test]
     fn test_decoding_perfect_fit() {
         // y = 2 x0 + 3 x1 exactly => R2 == 1.
-        let x = Array2::from_shape_vec(
-            (4, 2),
-            vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let x =
+            Array2::from_shape_vec((4, 2), vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
         let y = Array1::from_vec(vec![0.0, 2.0, 3.0, 5.0]);
         let dec = decoding::fit_ridge(&x, &y, 0.0);
         let r2 = decoding::r_squared(&dec, &x, &y);

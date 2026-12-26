@@ -44,23 +44,13 @@ pub fn parse_deeplabcut_csv(path: &Path) -> anyhow::Result<DeepLabCutTable> {
 /// Parse DeepLabCut CSV content from a string (used by tests / streaming).
 pub fn parse_deeplabcut_str(text: &str) -> anyhow::Result<DeepLabCutTable> {
     let mut lines = text.lines();
-    let scorer_line = lines
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("empty DeepLabCut CSV"))?;
-    let bodypart_line = lines
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("missing bodypart header"))?;
-    let coords_line = lines
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("missing coords header"))?;
+    let scorer_line = lines.next().ok_or_else(|| anyhow::anyhow!("empty DeepLabCut CSV"))?;
+    let bodypart_line = lines.next().ok_or_else(|| anyhow::anyhow!("missing bodypart header"))?;
+    let coords_line = lines.next().ok_or_else(|| anyhow::anyhow!("missing coords header"))?;
 
     let scorer = scorer_line.split(',').next().unwrap_or("").to_string();
-    let bodyparts: Vec<String> = bodypart_line
-        .split(',')
-        .skip(1)
-        .step_by(3)
-        .map(|s| s.trim().to_string())
-        .collect();
+    let bodyparts: Vec<String> =
+        bodypart_line.split(',').skip(1).step_by(3).map(|s| s.trim().to_string()).collect();
     let n_parts = bodyparts.len();
     // Validate the coords header declares x,y,likelihood triplets.
     let coords: Vec<&str> = coords_line.split(',').skip(1).collect();
@@ -92,19 +82,9 @@ pub fn parse_deeplabcut_str(text: &str) -> anyhow::Result<DeepLabCutTable> {
             let x: f32 = fields[base].trim().parse().unwrap_or(f32::NAN);
             let y: f32 = fields[base + 1].trim().parse().unwrap_or(f32::NAN);
             let lk: f32 = fields[base + 2].trim().parse().unwrap_or(f32::NAN);
-            rows.push(DeepLabCutRow {
-                frame,
-                bodypart: bp.clone(),
-                x,
-                y,
-                likelihood: lk,
-            });
+            rows.push(DeepLabCutRow { frame, bodypart: bp.clone(), x, y, likelihood: lk });
         }
     }
 
-    Ok(DeepLabCutTable {
-        scorer,
-        bodyparts,
-        rows,
-    })
+    Ok(DeepLabCutTable { scorer, bodyparts, rows })
 }

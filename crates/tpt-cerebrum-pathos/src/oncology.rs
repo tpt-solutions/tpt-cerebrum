@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{TumorType, TumorInfiltrationResult};
+use crate::{TumorInfiltrationResult, TumorType};
 
 /// A region with its MNI152 centroid.
 #[derive(Debug, Clone)]
@@ -123,10 +123,14 @@ mod tests {
             RegionSite { id: "r2".into(), mni: [60.0, 0.0, 0.0] },
         ];
         let tracts = vec![Tract { source: "r0".into(), target: "r1".into(), weight: 1.0 }];
-        let res = model_tumor_infiltration(&regions, &tracts, &[0.0, 0.0, 0.0], TumorType::Glioblastoma);
+        let res =
+            model_tumor_infiltration(&regions, &tracts, &[0.0, 0.0, 0.0], TumorType::Glioblastoma);
         assert!((res.infiltration_map["r0"] - 1.0).abs() < 1e-5, "center region ~1.0");
         assert!(res.infiltration_map["r1"] < res.infiltration_map["r0"]);
-        assert!(res.infiltration_map["r2"] < res.infiltration_map["r1"], "far region less infiltrated");
+        assert!(
+            res.infiltration_map["r2"] < res.infiltration_map["r1"],
+            "far region less infiltrated"
+        );
         assert!(res.wm_disruption.contains_key("r0|r1"));
         assert!(res.bbb_permeability["r0"] > 0.0);
     }

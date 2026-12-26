@@ -93,17 +93,11 @@ pub fn graph_diffusion(adj: &CsMat<f32>, cfg: &DiffusionConfig) -> DiffusionOutp
         history.push(c.clone());
     }
 
-    DiffusionOutput {
-        history,
-        final_burden: c,
-    }
+    DiffusionOutput { history, final_burden: c }
 }
 
 /// Convenience: final burden for the seeded regions is always 1.0 (sources),
 /// and burden should be non-negative and finite everywhere.
 pub fn is_valid(output: &DiffusionOutput) -> bool {
-    output
-        .final_burden
-        .iter()
-        .all(|&b| b.is_finite() && b >= 0.0)
+    output.final_burden.iter().all(|&b| b.is_finite() && b >= 0.0)
 }

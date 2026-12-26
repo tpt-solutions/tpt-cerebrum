@@ -98,10 +98,7 @@ impl OdeSystem for JansenRit {
 
 /// Simulate a Jansen-Rit neural mass for `duration_s`, returning recorded
 /// `(time, output)` samples and the mean output over the steady-state window.
-pub fn simulate_jansen_rit(
-    model: &JansenRit,
-    duration_s: f64,
-) -> (Vec<(f64, f64)>, f64, usize) {
+pub fn simulate_jansen_rit(model: &JansenRit, duration_s: f64) -> (Vec<(f64, f64)>, f64, usize) {
     let cfg = crate::ode::AdaptiveConfig {
         abs_tol: 1e-7,
         rel_tol: 1e-6,
@@ -155,11 +152,7 @@ pub fn validate_against_empirical(empirical: &[f64], simulated: &[f64]) -> Neura
             if m <= 1 {
                 return simulated.get(0).copied().unwrap_or(0.0);
             }
-            let pos = if n == 1 {
-                0.0
-            } else {
-                i as f64 * (m - 1) as f64 / (n - 1) as f64
-            };
+            let pos = if n == 1 { 0.0 } else { i as f64 * (m - 1) as f64 / (n - 1) as f64 };
             let lo = pos.floor() as usize;
             let hi = (lo + 1).min(m - 1);
             let frac = pos - lo as f64;
@@ -201,9 +194,8 @@ mod tests {
         // strongly and resample back into close agreement.
         let empirical: Vec<f64> = (0..64).map(|i| (i as f64 * 0.3).sin()).collect();
         let span = (63usize as f64) * 0.3;
-        let simulated: Vec<f64> = (0..200)
-            .map(|i| (i as f64 * span / 199.0).sin() + 0.01 * (i % 2) as f64)
-            .collect();
+        let simulated: Vec<f64> =
+            (0..200).map(|i| (i as f64 * span / 199.0).sin() + 0.01 * (i % 2) as f64).collect();
 
         let v = validate_against_empirical(&empirical, &simulated);
         assert_eq!(v.n, 64);

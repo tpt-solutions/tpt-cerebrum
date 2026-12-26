@@ -43,11 +43,7 @@ impl Mdp for GridWorld {
         0
     }
     fn step(&self, state: usize, action: usize, _rng: &mut StdRng) -> (usize, f64, bool) {
-        let next = if action == 1 {
-            (state + 1).min(self.n - 1)
-        } else {
-            state.saturating_sub(1)
-        };
+        let next = if action == 1 { (state + 1).min(self.n - 1) } else { state.saturating_sub(1) };
         if next == self.n - 1 {
             (next, 1.0, true)
         } else {

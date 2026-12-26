@@ -10,8 +10,8 @@
 //!   robotic-arm loop built on the Phase 1 edge stream.
 
 use ndarray::{s, Array1, Array2};
-use tpt_math_linalg_dense::DMatrix;
 use serde::{Deserialize, Serialize};
+use tpt_math_linalg_dense::DMatrix;
 
 /// Ridge (Wiener) decoder: `kinematics = neural_features · W + b`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,10 +64,7 @@ impl RidgeDecoder {
 
         let xtx = DMatrix::<f64>::from_row_slice(m, m, &xtx);
         let xty = DMatrix::<f64>::from_row_slice(m, dim, &xty);
-        let sol = xtx
-            .inverse()
-            .expect("ridge normal matrix must be invertible")
-            * xty;
+        let sol = xtx.inverse().expect("ridge normal matrix must be invertible") * xty;
 
         let mut weights = vec![vec![0.0f32; dim]; c];
         let mut bias = vec![0.0f32; dim];
@@ -153,15 +150,7 @@ impl KalmanDecoder {
         let q = Array2::<f32>::from_diag(&Array1::from_elem(s, process_noise));
         let r = Array2::<f32>::from_diag(&Array1::from_elem(obs_dim, obs_noise));
         let cov = Array2::<f32>::from_diag(&Array1::from_elem(s, 1.0));
-        Self {
-            dim,
-            state: Array1::zeros(s),
-            cov,
-            f,
-            h,
-            q,
-            r,
-        }
+        Self { dim, state: Array1::zeros(s), cov, f, h, q, r }
     }
 
     /// Advance one step given a neural-feature observation vector.
@@ -173,16 +162,21 @@ impl KalmanDecoder {
         // Kalman gain K = cov H^T (H cov H^T + R)^-1
         let ht = self.h.t();
         let s_mat = self.h.dot(&self.cov).dot(&ht) + &self.r;
-        let s_inv_f64 = DMatrix::<f64>::from_fn(s_mat.nrows(), s_mat.ncols(), |i, j| s_mat[[i, j]] as f64)
-            .inverse()
-            .expect("innovation covariance must be invertible");
-        let s_inv = Array2::<f32>::from_shape_fn((s_mat.nrows(), s_mat.ncols()), |(i, j)| s_inv_f64[(i, j)] as f32);
+        let s_inv_f64 =
+            DMatrix::<f64>::from_fn(s_mat.nrows(), s_mat.ncols(), |i, j| s_mat[[i, j]] as f64)
+                .inverse()
+                .expect("innovation covariance must be invertible");
+        let s_inv = Array2::<f32>::from_shape_fn((s_mat.nrows(), s_mat.ncols()), |(i, j)| {
+            s_inv_f64[(i, j)] as f32
+        });
         let k = self.cov.dot(&ht).dot(&s_inv);
 
         // Update
         let y = observation - self.h.dot(&self.state);
         self.state = &self.state + k.dot(&y);
-        self.cov = (Array2::<f32>::from_diag(&Array1::from_elem(self.cov.nrows(), 1.0)) - k.dot(&self.h)).dot(&self.cov);
+        self.cov = (Array2::<f32>::from_diag(&Array1::from_elem(self.cov.nrows(), 1.0))
+            - k.dot(&self.h))
+        .dot(&self.cov);
 
         self.state.slice(s![0..self.dim]).to_owned()
     }

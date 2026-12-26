@@ -50,11 +50,7 @@ pub fn fit_ridge(x: &Array2<f64>, y: &Array1<f64>, lambda: f64) -> LinearDecoder
 
     let w = solve_linear(&xtx, &xty);
     let bias = y_mean - x_mean.dot(&w);
-    LinearDecoder {
-        weights: w,
-        bias,
-        lambda,
-    }
+    LinearDecoder { weights: w, bias, lambda }
 }
 
 /// Predict `y_hat` for a design matrix `X` (`[n_samples, n_features]`).
@@ -89,7 +85,11 @@ pub struct DecoderEvaluation {
 /// Evaluate a fitted decoder on a held-out `(X, y)` set, returning R² and RMSE.
 /// Pass real labeled held-out data to obtain a genuine accuracy figure; the
 /// metric is identical regardless of whether the labels are synthetic stand-ins.
-pub fn evaluate_decoder(decoder: &LinearDecoder, x: &Array2<f64>, y: &Array1<f64>) -> DecoderEvaluation {
+pub fn evaluate_decoder(
+    decoder: &LinearDecoder,
+    x: &Array2<f64>,
+    y: &Array1<f64>,
+) -> DecoderEvaluation {
     let y_hat = predict(decoder, x);
     let r2 = r_squared(decoder, x, y);
     let sq_err: f64 = y.iter().zip(y_hat.iter()).map(|(a, b)| (a - b).powi(2)).sum();

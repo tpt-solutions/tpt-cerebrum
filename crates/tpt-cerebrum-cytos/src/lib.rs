@@ -28,10 +28,12 @@ use thiserror::Error;
 use tracing::info;
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
-use tpt_cerebrum_connectome_store::{ConnectomeNode, ConnectomeStore, EdgeType, NodeAttributes, NodeType};
-use tpt_cerebrum_capability::{Action, ResourceClass};
 use tpt_cerebrum_audit::AuditOutcome;
+use tpt_cerebrum_capability::{Action, ResourceClass};
+use tpt_cerebrum_connectome_store::{
+    ConnectomeNode, ConnectomeStore, EdgeType, NodeAttributes, NodeType,
+};
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 use tpt_cerebrum_harmonize::normalize_gene_symbol;
 
 #[cfg(feature = "hdf5")]
@@ -164,26 +166,19 @@ pub struct CytosModule {
 impl CytosModule {
     /// Create a new cytos module backed by the security/data-access core.
     pub fn new(core: Arc<CerebrumCore>) -> Self {
-        Self {
-            core: Some(core),
-            gene_mappings: HashMap::new(),
-            expression_cache: HashMap::new(),
-        }
+        Self { core: Some(core), gene_mappings: HashMap::new(), expression_cache: HashMap::new() }
     }
 
     /// Test-only constructor (no database-backed core). Only pure helpers
     /// (harmonization, interchange parsing, caching) are exercised without a core.
     #[cfg(test)]
     pub fn new_for_test() -> Self {
-        Self {
-            core: None,
-            gene_mappings: HashMap::new(),
-            expression_cache: HashMap::new(),
-        }
+        Self { core: None, gene_mappings: HashMap::new(), expression_cache: HashMap::new() }
     }
 
     fn core(&self) -> Result<&Arc<CerebrumCore>> {
-        Ok(self.core
+        Ok(self
+            .core
             .as_ref()
             .ok_or_else(|| CytosError::Unauthorized("cytos module has no core".to_string()))?)
     }
@@ -191,8 +186,7 @@ impl CytosModule {
     /// Load gene harmonization mappings (HGNC)
     pub fn load_gene_mappings(&mut self, mappings: Vec<GeneMapping>) {
         for mapping in mappings {
-            self.gene_mappings
-                .insert(mapping.source_symbol.clone(), mapping.clone());
+            self.gene_mappings.insert(mapping.source_symbol.clone(), mapping.clone());
             if let Some(ensembl) = &mapping.ensembl_id {
                 self.gene_mappings.insert(ensembl.clone(), mapping.clone());
             }
@@ -208,9 +202,7 @@ impl CytosModule {
         if let Some(m) = self.gene_mappings.get(symbol) {
             return m.target_symbol.clone();
         }
-        normalize_gene_symbol(symbol)
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| symbol.to_string())
+        normalize_gene_symbol(symbol).map(|s| s.to_string()).unwrap_or_else(|| symbol.to_string())
     }
 
     /// Ingest 10x Genomics scRNA-seq data (AnnData/`.h5ad` or interchange JSON).
@@ -238,7 +230,8 @@ impl CytosModule {
 
         let data = self.parse_anndata(file_path).await?;
 
-        let harmonized_genes: Vec<String> = data.gene_names.iter().map(|g| self.harmonize_gene(g)).collect();
+        let harmonized_genes: Vec<String> =
+            data.gene_names.iter().map(|g| self.harmonize_gene(g)).collect();
 
         self.store_genes_as_nodes(token, subject_id, &harmonized_genes).await?;
         self.store_cells_as_nodes(token, subject_id, session_id, &data).await?;
@@ -261,10 +254,8 @@ impl CytosModule {
     /// Parse AnnData: real `.h5ad`/`.h5` when the `hdf5` feature is enabled,
     /// otherwise an interchange JSON file.
     async fn parse_anndata(&self, file_path: &Path) -> Result<ScRnaSeqData> {
-        let is_hdf5 = matches!(
-            file_path.extension().and_then(|e| e.to_str()),
-            Some("h5ad") | Some("h5")
-        );
+        let is_hdf5 =
+            matches!(file_path.extension().and_then(|e| e.to_str()), Some("h5ad") | Some("h5"));
         if is_hdf5 {
             #[cfg(feature = "hdf5")]
             {
@@ -282,8 +273,8 @@ impl CytosModule {
         }
         let raw = std::fs::read_to_string(file_path)
             .with_context(|| format!("reading interchange file {}", file_path.display()))?;
-        let inter: interchange::AnnDataInterchange = serde_json::from_str(&raw)
-            .map_err(|e| CytosError::AnnDataError(e.to_string()))?;
+        let inter: interchange::AnnDataInterchange =
+            serde_json::from_str(&raw).map_err(|e| CytosError::AnnDataError(e.to_string()))?;
         Ok(inter.into_scrnaseq())
     }
 
@@ -352,7 +343,8 @@ impl CytosModule {
 
         let data = self.parse_spatial(file_path, format).await?;
 
-        let harmonized_genes: Vec<String> = data.gene_names.iter().map(|g| self.harmonize_gene(g)).collect();
+        let harmonized_genes: Vec<String> =
+            data.gene_names.iter().map(|g| self.harmonize_gene(g)).collect();
 
         self.store_genes_as_nodes(token, subject_id, &harmonized_genes).await?;
         self.store_spots_as_nodes(token, subject_id, session_id, &data).await?;
@@ -382,7 +374,10 @@ impl CytosModule {
         match format {
             SpatialFormat::Visium => self.parse_visium(file_path).await,
             SpatialFormat::Merfish => self.parse_merfish(file_path).await,
-            _ => Err(CytosError::SpatialError(format!("Format {:?} not yet implemented", format)).into()),
+            _ => {
+                Err(CytosError::SpatialError(format!("Format {:?} not yet implemented", format))
+                    .into())
+            }
         }
     }
 
@@ -426,13 +421,11 @@ impl CytosModule {
                     .into());
                 }
             } else if matrix_path.exists() {
-        let raw = std::fs::read_to_string(&matrix_path)
+                let raw = std::fs::read_to_string(&matrix_path)
                     .with_context(|| format!("reading {}", matrix_path.display()))?;
                 let inter: interchange::VisiumInterchange = serde_json::from_str(&raw)
                     .map_err(|e| CytosError::SpatialError(e.to_string()))?;
-                inter
-                    .into_parts()
-                    .map_err(|e| CytosError::SpatialError(e.to_string()))?
+                inter.into_parts().map_err(|e| CytosError::SpatialError(e.to_string()))?
             } else {
                 return Err(CytosError::SpatialError(
                     "No Visium matrix found (.json interchange or .h5)".to_string(),
@@ -499,8 +492,8 @@ impl CytosModule {
     async fn parse_merfish(&self, file_path: &Path) -> Result<SpatialTranscriptomicsData> {
         let raw = std::fs::read_to_string(file_path)
             .with_context(|| format!("reading {}", file_path.display()))?;
-        let inter: interchange::MerfishInterchange = serde_json::from_str(&raw)
-            .map_err(|e| CytosError::SpatialError(e.to_string()))?;
+        let inter: interchange::MerfishInterchange =
+            serde_json::from_str(&raw).map_err(|e| CytosError::SpatialError(e.to_string()))?;
         Ok(inter.into_spatial()?)
     }
 
@@ -545,10 +538,7 @@ impl CytosModule {
                 .unwrap_or_else(|| "unknown".to_string());
             let cluster = data.cell_metadata.get("cluster").and_then(|v| v.get(i)).cloned();
 
-            let mut attrs = NodeAttributes {
-                cell_type: Some(cell_type),
-                ..Default::default()
-            };
+            let mut attrs = NodeAttributes { cell_type: Some(cell_type), ..Default::default() };
             if let Some(c) = cluster {
                 attrs.custom.insert("cluster".to_string(), c);
             }
@@ -626,16 +616,11 @@ impl CytosModule {
             .with_output_dir(std::env::temp_dir().join("cerebrum_scanpy_out"))
             .build();
 
-        info!(
-            "Built Scanpy workflow for dataset {} ({} steps)",
-            dataset_id,
-            workflow.steps.len()
-        );
+        info!("Built Scanpy workflow for dataset {} ({} steps)", dataset_id, workflow.steps.len());
 
         let out_path = workflow.output_dir.join("cell_annotations.json");
         let result = if out_path.exists() {
-            self.ingest_scanpy_output(token, subject_id, session_id, dataset_id, &out_path)
-                .await?
+            self.ingest_scanpy_output(token, subject_id, session_id, dataset_id, &out_path).await?
         } else {
             CellAnnotationResult {
                 dataset_id: dataset_id.to_string(),
@@ -667,9 +652,7 @@ impl CytosModule {
             let node_id = format!("cell_{}_{}_{}", subject_id, session_id, ca.barcode);
             if let Some(mut node) = store.get_node(&node_id) {
                 node.attributes.cell_type = Some(ca.cell_type.clone());
-                node.attributes
-                    .custom
-                    .insert("cluster".to_string(), ca.cluster.to_string());
+                node.attributes.custom.insert("cluster".to_string(), ca.cluster.to_string());
                 let _ = store.update_node(&node_id, node);
             }
             annotations.push(CellAnnotation {
@@ -739,12 +722,7 @@ impl CytosModule {
         let joined = store.join_region(region_id, target_types, radius_mm)?;
 
         let (nodes, distances) = joined.into_iter().unzip();
-        Ok(CrossScaleResult {
-            region_id: region_id.to_string(),
-            target,
-            nodes,
-            distances,
-        })
+        Ok(CrossScaleResult { region_id: region_id.to_string(), target, nodes, distances })
     }
 
     /// Get mean gene expression for a region (spatial join over assigned cells).
@@ -782,19 +760,13 @@ impl CytosModule {
             .nodes
             .iter()
             .filter(|n| {
-                cell_type
-                    .map(|ct| n.attributes.cell_type.as_deref() == Some(ct))
-                    .unwrap_or(true)
+                cell_type.map(|ct| n.attributes.cell_type.as_deref() == Some(ct)).unwrap_or(true)
             })
             .map(|n| &n.id)
             .collect();
 
-        let row_of: HashMap<&String, usize> = cache
-            .cell_node_ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| (id, i))
-            .collect();
+        let row_of: HashMap<&String, usize> =
+            cache.cell_node_ids.iter().enumerate().map(|(i, id)| (id, i)).collect();
 
         let mut result = HashMap::new();
         for gene in gene_symbols {
@@ -1135,12 +1107,7 @@ pub mod scanpy {
                 },
             ];
 
-            ScanpyWorkflow {
-                image,
-                input_dir,
-                output_dir: out,
-                steps,
-            }
+            ScanpyWorkflow { image, input_dir, output_dir: out, steps }
         }
     }
 
@@ -1213,9 +1180,27 @@ mod tests {
         let inter = interchange::MerfishInterchange {
             gene_names: vec!["GENEA".into(), "GENEB".into()],
             molecules: vec![
-                interchange::MerfishMolecule { cell_id: "cell1".into(), gene: "GENEA".into(), x: 1.0, y: 2.0, z: 0.0 },
-                interchange::MerfishMolecule { cell_id: "cell1".into(), gene: "GENEB".into(), x: 1.0, y: 2.0, z: 0.0 },
-                interchange::MerfishMolecule { cell_id: "cell2".into(), gene: "GENEA".into(), x: 5.0, y: 5.0, z: 1.0 },
+                interchange::MerfishMolecule {
+                    cell_id: "cell1".into(),
+                    gene: "GENEA".into(),
+                    x: 1.0,
+                    y: 2.0,
+                    z: 0.0,
+                },
+                interchange::MerfishMolecule {
+                    cell_id: "cell1".into(),
+                    gene: "GENEB".into(),
+                    x: 1.0,
+                    y: 2.0,
+                    z: 0.0,
+                },
+                interchange::MerfishMolecule {
+                    cell_id: "cell2".into(),
+                    gene: "GENEA".into(),
+                    x: 5.0,
+                    y: 5.0,
+                    z: 1.0,
+                },
             ],
             scale_factors: HashMap::new(),
         };

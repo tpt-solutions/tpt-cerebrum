@@ -34,12 +34,7 @@ pub struct GradDescentConfig {
 
 impl Default for GradDescentConfig {
     fn default() -> Self {
-        Self {
-            learning_rate: 0.1,
-            max_iters: 500,
-            eps: 1e-5,
-            tol: 1e-6,
-        }
+        Self { learning_rate: 0.1, max_iters: 500, eps: 1e-5, tol: 1e-6 }
     }
 }
 
@@ -53,7 +48,11 @@ pub struct FitResult {
 }
 
 /// Fit `model`'s parameters to empirical data via numerical-gradient descent.
-pub fn fit(model: Arc<dyn DifferentiableModel>, init: &[f64], cfg: &GradDescentConfig) -> FitResult {
+pub fn fit(
+    model: Arc<dyn DifferentiableModel>,
+    init: &[f64],
+    cfg: &GradDescentConfig,
+) -> FitResult {
     let n = model.n_params();
     let mut theta = init.to_vec();
     let mut loss_history = Vec::with_capacity(cfg.max_iters);
@@ -90,12 +89,7 @@ pub fn fit(model: Arc<dyn DifferentiableModel>, init: &[f64], cfg: &GradDescentC
     let final_loss = model.loss(&theta);
     loss_history.push(final_loss);
 
-    FitResult {
-        params: theta,
-        final_loss,
-        iterations: loss_history.len(),
-        loss_history,
-    }
+    FitResult { params: theta, final_loss, iterations: loss_history.len(), loss_history }
 }
 
 /// Example: a Hodgkin-Huxley model whose injected current `i_ext` is fit to a

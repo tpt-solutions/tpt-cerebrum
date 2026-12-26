@@ -32,11 +32,7 @@ pub fn ez_diffusion(mean_rt: f64, var_rt: f64, p_correct: f64) -> DdmEstimate {
     // Non-decision time.
     let ter = mean_rt - (a / (2.0 * v)) * log_pc;
 
-    DdmEstimate {
-        drift_rate: v,
-        boundary_separation: a,
-        non_decision_time: ter,
-    }
+    DdmEstimate { drift_rate: v, boundary_separation: a, non_decision_time: ter }
 }
 
 /// Estimate DDM parameters directly from raw per-trial data.
