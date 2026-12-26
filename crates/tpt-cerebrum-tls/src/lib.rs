@@ -53,10 +53,8 @@ pub fn client_config(extra_roots: Option<&Path>) -> Result<Arc<ClientConfig>, Tl
             .map_err(|e| TlsError::CaBundle { path: display.clone(), reason: e.to_string() })?;
         let mut added = 0usize;
         for cert in iter {
-            let cert = cert.map_err(|e| TlsError::CaBundle {
-                path: display.clone(),
-                reason: e.to_string(),
-            })?;
+            let cert = cert
+                .map_err(|e| TlsError::CaBundle { path: display.clone(), reason: e.to_string() })?;
             roots
                 .add(cert)
                 .map_err(|e| TlsError::CaBundle { path: display.clone(), reason: e.to_string() })?;
@@ -86,4 +84,3 @@ pub fn client_config(extra_roots: Option<&Path>) -> Result<Arc<ClientConfig>, Tl
 pub fn connector(extra_roots: Option<&Path>) -> Result<TlsConnector, TlsError> {
     Ok(TlsConnector::from(client_config(extra_roots)?))
 }
-

@@ -43,9 +43,10 @@ const POOL_SIZE: usize = 16;
 /// Connecting eagerly means a bad URL or an unreachable server fails here rather than on the
 /// first request.
 pub async fn connect_pool(database_url: &str) -> Result<PgPool, CoreError> {
-    let config: tokio_postgres::Config = database_url
-        .parse()
-        .map_err(|e: tokio_postgres::Error| CoreError::ConfigError(format!("invalid DATABASE_URL: {e}")))?;
+    let config: tokio_postgres::Config =
+        database_url.parse().map_err(|e: tokio_postgres::Error| {
+            CoreError::ConfigError(format!("invalid DATABASE_URL: {e}"))
+        })?;
 
     let extra_roots = std::env::var_os("PGSSLROOTCERT").map(PathBuf::from);
     let tls = MakeTpt { connector: tpt_cerebrum_tls::connector(extra_roots.as_deref())? };
@@ -175,7 +176,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for TptStream<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for TptStream<S> {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         Pin::new(&mut self.0).poll_write(cx, buf)
     }
 

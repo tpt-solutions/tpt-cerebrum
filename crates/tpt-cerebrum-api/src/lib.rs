@@ -1,4 +1,4 @@
-﻿//! tpt-cerebrum-api: Unified API layer for tpt-cerebrum (Phase 1+)
+//! tpt-cerebrum-api: Unified API layer for tpt-cerebrum (Phase 1+)
 //!
 //! This crate provides:
 //! - RESTful API endpoints for all domain modules
@@ -6,31 +6,47 @@
 //! - Audit logging integration
 //! - Request/response types with OpenAPI documentation
 
-use std::sync::Arc;
 use std::path::Path as FsPath;
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
 use crate::web::{
     get, post, App, AppOptions, Extension, HeaderMap, IntoResponse, Json, Path, Query, Request,
     Response, Router, State, StatusCode,
 };
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_core::{CerebrumCore, CapabilityToken, CoreError};
-use tpt_cerebrum_capability::{CapabilityVerifier, ResourceClass, Action, Scope};
-use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome, create_audit_event, query_fingerprint};
-use tpt_cerebrum_nexus::{NexusModule, TractographyConfig, FunctionalConnectivityConfig, TractographyResult, FunctionalConnectivityResult};
-use tpt_cerebrum_chronos::{ChronosModule, SpikeSortingConfig, LfpAnalysisConfig, ErpConfig, SpikeSortingResult, LfpAnalysisResult, ErpResult};
-use tpt_cerebrum_cytos::{CytosModule, ScRnaSeqData, SpatialTranscriptomicsData, SpatialFormat, CellAnnotationResult, CrossScaleTarget, CrossScaleResult};
-use tpt_cerebrum_volumetric::{VolumetricStore, VolumetricMetadata, VolumetricFormat};
-use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, QueryResult, ChannelType};
-use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, GraphMetrics as StoreGraphMetrics, Subgraph};
+use tpt_cerebrum_audit::{
+    create_audit_event, query_fingerprint, AuditEvent, AuditLedger, AuditOutcome,
+};
+use tpt_cerebrum_capability::{Action, CapabilityVerifier, ResourceClass, Scope};
+use tpt_cerebrum_chronos::{
+    ChronosModule, ErpConfig, ErpResult, LfpAnalysisConfig, LfpAnalysisResult, SpikeSortingConfig,
+    SpikeSortingResult,
+};
+use tpt_cerebrum_connectome_store::{
+    ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics as StoreGraphMetrics,
+    NodeType, Subgraph,
+};
+use tpt_cerebrum_core::{CapabilityToken, CerebrumCore, CoreError};
+use tpt_cerebrum_cytos::{
+    CellAnnotationResult, CrossScaleResult, CrossScaleTarget, CytosModule, ScRnaSeqData,
+    SpatialFormat, SpatialTranscriptomicsData,
+};
 use tpt_cerebrum_federation::{FederatedAuditReconciler, ReconciliationReport};
-use tpt_cerebrum_soma::{MockSomaClient, SomaClient, SomaCrossScaleQuery, SomaRequest, SomaResponse};
+use tpt_cerebrum_nexus::{
+    FunctionalConnectivityConfig, FunctionalConnectivityResult, NexusModule, TractographyConfig,
+    TractographyResult,
+};
+use tpt_cerebrum_soma::{
+    MockSomaClient, SomaClient, SomaCrossScaleQuery, SomaRequest, SomaResponse,
+};
+use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb};
+use tpt_cerebrum_volumetric::{VolumetricFormat, VolumetricMetadata, VolumetricStore};
 
 /// Minimal HTTP routing and extractors over hyper.
 pub mod web;
@@ -277,10 +293,7 @@ async fn issue_token(
         Some(Duration::from_secs(payload.expiry_hours as u64 * 3600)),
     )?;
 
-    Ok(Json(IssueTokenResponse {
-        token: token.to_base64()?,
-        expires_at: token.expiry(),
-    }))
+    Ok(Json(IssueTokenResponse { token: token.to_base64()?, expires_at: token.expiry() }))
 }
 
 // ========================================================================
@@ -292,7 +305,10 @@ async fn list_subjects(
     State(state): State<AppState>,
     Query(params): Query<ListSubjectsParams>,
 ) -> Result<Json<Vec<SubjectResponse>>, ApiError> {
-    let subjects = state.core.list_subjects(&token, params.cohort_id.as_deref(), params.limit, params.offset).await?;
+    let subjects = state
+        .core
+        .list_subjects(&token, params.cohort_id.as_deref(), params.limit, params.offset)
+        .await?;
     Ok(Json(subjects.into_iter().map(Into::into).collect()))
 }
 
@@ -321,7 +337,10 @@ async fn get_subject(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<SubjectResponse>, ApiError> {
-    let subject = state.core.get_subject(&token, &id).await?
+    let subject = state
+        .core
+        .get_subject(&token, &id)
+        .await?
         .ok_or(ApiError::NotFound("Subject not found".to_string()))?;
     Ok(Json(subject.into()))
 }
@@ -332,15 +351,30 @@ async fn update_subject(
     Path(id): Path<String>,
     Json(payload): Json<UpdateSubjectRequest>,
 ) -> Result<Json<SubjectResponse>, ApiError> {
-    let mut subject = state.core.get_subject(&token, &id).await?
+    let mut subject = state
+        .core
+        .get_subject(&token, &id)
+        .await?
         .ok_or(ApiError::NotFound("Subject not found".to_string()))?;
 
-    if let Some(v) = payload.external_id { subject.external_id = Some(v); }
-    if let Some(v) = payload.species { subject.species = v; }
-    if let Some(v) = payload.strain { subject.strain = Some(v); }
-    if let Some(v) = payload.sex { subject.sex = Some(v); }
-    if let Some(v) = payload.date_of_birth { subject.date_of_birth = Some(v); }
-    if let Some(v) = payload.genotype { subject.genotype = Some(v); }
+    if let Some(v) = payload.external_id {
+        subject.external_id = Some(v);
+    }
+    if let Some(v) = payload.species {
+        subject.species = v;
+    }
+    if let Some(v) = payload.strain {
+        subject.strain = Some(v);
+    }
+    if let Some(v) = payload.sex {
+        subject.sex = Some(v);
+    }
+    if let Some(v) = payload.date_of_birth {
+        subject.date_of_birth = Some(v);
+    }
+    if let Some(v) = payload.genotype {
+        subject.genotype = Some(v);
+    }
     subject.updated_at = Utc::now();
 
     // In practice, would update in database
@@ -362,7 +396,8 @@ async fn list_sessions(
     Path(subject_id): Path<String>,
     Query(params): Query<ListSessionsParams>,
 ) -> Result<Json<Vec<SessionResponse>>, ApiError> {
-    let sessions = state.core.list_sessions(&token, &subject_id, params.limit, params.offset).await?;
+    let sessions =
+        state.core.list_sessions(&token, &subject_id, params.limit, params.offset).await?;
     Ok(Json(sessions.into_iter().map(Into::into).collect()))
 }
 
@@ -394,7 +429,10 @@ async fn get_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<SessionResponse>, ApiError> {
-    let session = state.core.get_session(&token, &id).await?
+    let session = state
+        .core
+        .get_session(&token, &id)
+        .await?
         .ok_or(ApiError::NotFound("Session not found".to_string()))?;
     Ok(Json(session.into()))
 }
@@ -487,7 +525,10 @@ async fn add_cohort_member(
     Path(id): Path<String>,
     Json(payload): Json<AddCohortMemberRequest>,
 ) -> Result<Json<CohortMembershipResponse>, ApiError> {
-    let membership = state.core.add_subject_to_cohort(&token, &id, &payload.subject_id, &payload.added_by).await?;
+    let membership = state
+        .core
+        .add_subject_to_cohort(&token, &id, &payload.subject_id, &payload.added_by)
+        .await?;
     Ok(Json(membership.into()))
 }
 
@@ -538,7 +579,8 @@ async fn query_k_hop(
     Path(node_id): Path<String>,
     Query(params): Query<QueryKHopParams>,
 ) -> Result<Json<Vec<ConnectomeNodeResponse>>, ApiError> {
-    let neighborhood = state.nexus.query_k_hop(&token, &node_id, params.k, params.edge_type).await?;
+    let neighborhood =
+        state.nexus.query_k_hop(&token, &node_id, params.k, params.edge_type).await?;
     Ok(Json(neighborhood.into_iter().map(Into::into).collect()))
 }
 
@@ -556,13 +598,16 @@ async fn run_tractography(
     State(state): State<AppState>,
     Json(payload): Json<RunTractographyRequest>,
 ) -> Result<Json<TractographyResultResponse>, ApiError> {
-    let result = state.nexus.run_tractography(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        FsPath::new(&payload.dwi_path),
-        FsPath::new(&payload.output_dir),
-    ).await?;
+    let result = state
+        .nexus
+        .run_tractography(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            FsPath::new(&payload.dwi_path),
+            FsPath::new(&payload.output_dir),
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -573,13 +618,16 @@ async fn compute_functional_connectivity(
 ) -> Result<Json<FunctionalConnectivityResultResponse>, ApiError> {
     // In practice, would load fMRI data from volumetric store
     let fmri_data = tpt_math_linalg_dense::DMatrix::zeros(payload.n_timepoints, payload.n_regions);
-    let result = state.nexus.compute_functional_connectivity(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        &fmri_data,
-        &payload.region_labels,
-    ).await?;
+    let result = state
+        .nexus
+        .compute_functional_connectivity(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            &fmri_data,
+            &payload.region_labels,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -622,13 +670,16 @@ async fn ingest_ephys_data(
         })
         .collect();
 
-    state.chronos.ingest_ephys_data(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        channel_configs,
-        &sample_data,
-    ).await?;
+    state
+        .chronos
+        .ingest_ephys_data(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            channel_configs,
+            &sample_data,
+        )
+        .await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -637,7 +688,8 @@ async fn run_spike_sorting(
     State(state): State<AppState>,
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
 ) -> Result<Json<SpikeSortingResultResponse>, ApiError> {
-    let result = state.chronos.run_spike_sorting(&token, &subject_id, &session_id, &channel_id).await?;
+    let result =
+        state.chronos.run_spike_sorting(&token, &subject_id, &session_id, &channel_id).await?;
     Ok(Json(result.into()))
 }
 
@@ -646,7 +698,8 @@ async fn run_lfp_analysis(
     State(state): State<AppState>,
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
 ) -> Result<Json<LfpAnalysisResultResponse>, ApiError> {
-    let result = state.chronos.run_lfp_analysis(&token, &subject_id, &session_id, &channel_id).await?;
+    let result =
+        state.chronos.run_lfp_analysis(&token, &subject_id, &session_id, &channel_id).await?;
     Ok(Json(result.into()))
 }
 
@@ -656,14 +709,17 @@ async fn extract_erp(
     Path((subject_id, session_id, channel_id)): Path<(String, String, String)>,
     Json(payload): Json<ExtractErpRequest>,
 ) -> Result<Json<ErpResultResponse>, ApiError> {
-    let result = state.chronos.extract_erp(
-        &token,
-        &subject_id,
-        &session_id,
-        &channel_id,
-        &payload.event_timestamps,
-        &payload.condition,
-    ).await?;
+    let result = state
+        .chronos
+        .extract_erp(
+            &token,
+            &subject_id,
+            &session_id,
+            &channel_id,
+            &payload.event_timestamps,
+            &payload.condition,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -673,15 +729,18 @@ async fn compute_cfc(
     Path((subject_id, session_id)): Path<(String, String)>,
     Json(payload): Json<ComputeCfcRequest>,
 ) -> Result<Json<PhaseAmplitudeCouplingResponse>, ApiError> {
-    let result = state.chronos.compute_cfc(
-        &token,
-        &subject_id,
-        &session_id,
-        &payload.phase_channel,
-        &payload.amp_channel,
-        payload.phase_band,
-        payload.amp_band,
-    ).await?;
+    let result = state
+        .chronos
+        .compute_cfc(
+            &token,
+            &subject_id,
+            &session_id,
+            &payload.phase_channel,
+            &payload.amp_channel,
+            payload.phase_band,
+            payload.amp_band,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -691,7 +750,10 @@ async fn compute_synchrony(
     Path((subject_id, session_id)): Path<(String, String)>,
     Query(params): Query<ComputeSynchronyParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let result = state.chronos.compute_synchrony(&token, &subject_id, &session_id, &params.channel_ids).await?;
+    let result = state
+        .chronos
+        .compute_synchrony(&token, &subject_id, &session_id, &params.channel_ids)
+        .await?;
     Ok(Json(serde_json::to_value(result)?))
 }
 
@@ -704,12 +766,15 @@ async fn ingest_scrnaseq(
     State(state): State<AppState>,
     Json(payload): Json<IngestScRnaSeqRequest>,
 ) -> Result<Json<ScRnaSeqDataResponse>, ApiError> {
-    let result = state.cytos.ingest_scrnaseq(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        FsPath::new(&payload.file_path),
-    ).await?;
+    let result = state
+        .cytos
+        .ingest_scrnaseq(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            FsPath::new(&payload.file_path),
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -718,13 +783,16 @@ async fn ingest_spatial_transcriptomics(
     State(state): State<AppState>,
     Json(payload): Json<IngestSpatialRequest>,
 ) -> Result<Json<SpatialTranscriptomicsDataResponse>, ApiError> {
-    let result = state.cytos.ingest_spatial_transcriptomics(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        FsPath::new(&payload.file_path),
-        payload.format,
-    ).await?;
+    let result = state
+        .cytos
+        .ingest_spatial_transcriptomics(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            FsPath::new(&payload.file_path),
+            payload.format,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -733,7 +801,10 @@ async fn run_cell_annotation(
     State(state): State<AppState>,
     Path((subject_id, session_id, dataset_id)): Path<(String, String, String)>,
 ) -> Result<Json<CellAnnotationResultResponse>, ApiError> {
-    let result = state.cytos.run_cell_annotation(&token, &subject_id, &session_id, &dataset_id, FsPath::new("")).await?;
+    let result = state
+        .cytos
+        .run_cell_annotation(&token, &subject_id, &session_id, &dataset_id, FsPath::new(""))
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -761,14 +832,17 @@ async fn get_gene_expression(
     State(state): State<AppState>,
     Json(payload): Json<GetGeneExpressionRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let result = state.cytos.get_gene_expression(
-        &token,
-        &payload.subject_id,
-        &payload.region_id,
-        Some(payload.cell_type.as_str()),
-        &payload.gene_symbols,
-        1.0_f32,
-    ).await?;
+    let result = state
+        .cytos
+        .get_gene_expression(
+            &token,
+            &payload.subject_id,
+            &payload.region_id,
+            Some(payload.cell_type.as_str()),
+            &payload.gene_symbols,
+            1.0_f32,
+        )
+        .await?;
     Ok(Json(serde_json::to_value(result)?))
 }
 
@@ -781,14 +855,17 @@ async fn upload_volumetric(
     State(state): State<AppState>,
     Json(payload): Json<UploadVolumetricRequest>,
 ) -> Result<Json<VolumetricMetadataResponse>, ApiError> {
-    let metadata = state.core.upload_volumetric(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        payload.format,
-        &payload.modality,
-        FsPath::new(&payload.file_path),
-    ).await?;
+    let metadata = state
+        .core
+        .upload_volumetric(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            payload.format,
+            &payload.modality,
+            FsPath::new(&payload.file_path),
+        )
+        .await?;
     Ok(Json(metadata.into()))
 }
 
@@ -797,7 +874,9 @@ async fn get_volumetric_metadata(
     State(state): State<AppState>,
     Path(object_id): Path<String>,
 ) -> Result<Json<VolumetricMetadataResponse>, ApiError> {
-    let metadata = state.volumetric.get_metadata(&object_id)
+    let metadata = state
+        .volumetric
+        .get_metadata(&object_id)
         .ok_or(ApiError::NotFound("Volumetric object not found".to_string()))?;
     Ok(Json(metadata.into()))
 }
@@ -808,19 +887,24 @@ async fn download_volumetric(
     Path(object_id): Path<String>,
     Query(params): Query<DownloadVolumetricParams>,
 ) -> Result<Response, ApiError> {
-    let metadata = state.volumetric.get_metadata(&object_id)
+    let metadata = state
+        .volumetric
+        .get_metadata(&object_id)
         .ok_or(ApiError::NotFound("Volumetric object not found".to_string()))?;
-    
+
     // Verify capability
-    state.core.verify_and_audit(
-        &token,
-        "structural_mri",
-        "read",
-        None,
-        Some(&metadata.subject_id),
-        None,
-        AuditOutcome::Success,
-    ).await?;
+    state
+        .core
+        .verify_and_audit(
+            &token,
+            "structural_mri",
+            "read",
+            None,
+            Some(&metadata.subject_id),
+            None,
+            AuditOutcome::Success,
+        )
+        .await?;
 
     // In practice, would stream the file
     Ok(StatusCode::OK.into_response())
@@ -841,13 +925,10 @@ async fn read_subvolume(
     Path(object_id): Path<String>,
     Query(params): Query<ReadSubvolumeParams>,
 ) -> Result<Json<SubvolumeResponse>, ApiError> {
-    let data = state.core.read_subvolume(
-        &token,
-        &object_id,
-        params.x_range,
-        params.y_range,
-        params.z_range,
-    ).await?;
+    let data = state
+        .core
+        .read_subvolume(&token, &object_id, params.x_range, params.y_range, params.z_range)
+        .await?;
     Ok(Json(SubvolumeResponse { data }))
 }
 
@@ -887,14 +968,17 @@ async fn write_time_series(
     State(state): State<AppState>,
     Json(payload): Json<WriteTimeSeriesRequest>,
 ) -> Result<StatusCode, ApiError> {
-    state.core.write_time_series(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        &payload.channel_id,
-        &payload.timestamps,
-        &payload.values,
-    ).await?;
+    state
+        .core
+        .write_time_series(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            &payload.channel_id,
+            &payload.timestamps,
+            &payload.values,
+        )
+        .await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -903,14 +987,17 @@ async fn query_time_series(
     State(state): State<AppState>,
     Json(payload): Json<QueryTimeSeriesRequest>,
 ) -> Result<Json<QueryResultResponse>, ApiError> {
-    let result = state.core.query_time_series(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        &payload.channel_ids,
-        payload.start_time,
-        payload.end_time,
-    ).await?;
+    let result = state
+        .core
+        .query_time_series(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            &payload.channel_ids,
+            payload.start_time,
+            payload.end_time,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -919,15 +1006,18 @@ async fn query_time_series_aggregate(
     State(state): State<AppState>,
     Json(payload): Json<QueryTimeSeriesAggregateRequest>,
 ) -> Result<Json<QueryResultResponse>, ApiError> {
-    let result = state.core.query_time_series_aggregate(
-        &token,
-        &payload.subject_id,
-        &payload.session_id,
-        &payload.channel_ids,
-        payload.start_time,
-        payload.end_time,
-        payload.window_ms,
-    ).await?;
+    let result = state
+        .core
+        .query_time_series_aggregate(
+            &token,
+            &payload.subject_id,
+            &payload.session_id,
+            &payload.channel_ids,
+            payload.start_time,
+            payload.end_time,
+            payload.window_ms,
+        )
+        .await?;
     Ok(Json(result.into()))
 }
 
@@ -988,12 +1078,15 @@ async fn generate_compliance_report(
     State(state): State<AppState>,
     Json(payload): Json<GenerateComplianceReportRequest>,
 ) -> Result<Json<ComplianceReportResponse>, ApiError> {
-    let report = state.audit_ledger.generate_compliance_report(
-        payload.subject_id.as_deref(),
-        payload.cohort_id.as_deref(),
-        payload.start_time,
-        payload.end_time,
-    ).await?;
+    let report = state
+        .audit_ledger
+        .generate_compliance_report(
+            payload.subject_id.as_deref(),
+            payload.cohort_id.as_deref(),
+            payload.start_time,
+            payload.end_time,
+        )
+        .await?;
     Ok(Json(report.into()))
 }
 
@@ -1031,9 +1124,7 @@ async fn attenuate_token(
             node_scope: None,
         },
     )?;
-    Ok(Json(AttenuateTokenResponse {
-        token: attenuated.to_base64()?,
-    }))
+    Ok(Json(AttenuateTokenResponse { token: attenuated.to_base64()? }))
 }
 
 // ========================================================================
@@ -1105,9 +1196,7 @@ async fn soma_query(
 // Metrics endpoint
 // ========================================================================
 
-async fn prometheus_metrics(
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse {
     // In practice, would use prometheus crate to gather metrics
     let metrics = format!(
         "# HELP tpt_cerebrum_uptime_seconds Uptime in seconds\n\
@@ -1116,10 +1205,7 @@ async fn prometheus_metrics(
          # HELP tpt_cerebrum_requests_total Total requests\n\
          # TYPE tpt_cerebrum_requests_total counter\n\
          tpt_cerebrum_requests_total 0\n",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
     );
     crate::web::respond(StatusCode::OK, "text/plain; version=0.0.4", metrics)
 }
@@ -1646,10 +1732,7 @@ struct NeighborResponse {
 
 impl From<(ConnectomeNode, ConnectomeEdge)> for NeighborResponse {
     fn from((node, edge): (ConnectomeNode, ConnectomeEdge)) -> Self {
-        Self {
-            node: node.into(),
-            edge: edge.into(),
-        }
+        Self { node: node.into(), edge: edge.into() }
     }
 }
 
@@ -1853,7 +1936,9 @@ struct DynamicFunctionalConnectivityResponse {
     window_timestamps: Vec<f32>,
 }
 
-impl From<tpt_cerebrum_nexus::DynamicFunctionalConnectivity> for DynamicFunctionalConnectivityResponse {
+impl From<tpt_cerebrum_nexus::DynamicFunctionalConnectivity>
+    for DynamicFunctionalConnectivityResponse
+{
     fn from(d: tpt_cerebrum_nexus::DynamicFunctionalConnectivity) -> Self {
         Self {
             window_size_tr: d.window_size_tr,
@@ -1945,10 +2030,7 @@ struct PowerSpectralDensityResponse {
 
 impl From<tpt_cerebrum_chronos::PowerSpectralDensity> for PowerSpectralDensityResponse {
     fn from(p: tpt_cerebrum_chronos::PowerSpectralDensity) -> Self {
-        Self {
-            frequencies: p.frequencies,
-            power: p.power,
-        }
+        Self { frequencies: p.frequencies, power: p.power }
     }
 }
 
@@ -2224,7 +2306,9 @@ impl From<QueryResult> for QueryResultResponse {
             session_id: q.session_id,
             start_time: q.start_time,
             end_time: q.end_time,
-            channels: q.channels.into_iter()
+            channels: q
+                .channels
+                .into_iter()
                 .map(|(k, (ts, vals))| (k, ChannelDataResponse { timestamps: ts, values: vals }))
                 .collect(),
         }

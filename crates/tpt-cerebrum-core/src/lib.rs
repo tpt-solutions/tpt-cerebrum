@@ -1196,7 +1196,8 @@ impl CerebrumCore {
 
         let connectome_ref = format!("connectome:{subject_id}");
 
-        let parameters_json = serde_json::to_value(parameters).context("parameter serialization")?;
+        let parameters_json =
+            serde_json::to_value(parameters).context("parameter serialization")?;
         let duration_ms = duration_ms as f64;
         let dt_ms = dt_ms as f64;
         let output_created_at = Utc::now();

@@ -38,7 +38,8 @@ pub type Response = http::Response<Full<Bytes>>;
 type BoxFuture = Pin<Box<dyn Future<Output = Response> + Send>>;
 type ErasedHandler<S> = Arc<dyn Fn(Request, S) -> BoxFuture + Send + Sync>;
 /// Guard run before a matched route. It may read the request and add extensions.
-pub type Guard<S> = Arc<dyn Fn(&mut Request, &S) -> std::result::Result<(), Response> + Send + Sync>;
+pub type Guard<S> =
+    Arc<dyn Fn(&mut Request, &S) -> std::result::Result<(), Response> + Send + Sync>;
 
 /// A request whose body has been buffered, plus the path parameters of the matched route.
 pub struct Request {
@@ -69,9 +70,7 @@ impl Request {
 pub fn respond(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Response {
     let mut response = http::Response::new(Full::new(body.into()));
     *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     response
 }
 
@@ -135,7 +134,9 @@ impl<T: Serialize> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
         match serde_json::to_vec(&self.0) {
             Ok(bytes) => respond(StatusCode::OK, "application/json", bytes),
-            Err(e) => error_text(StatusCode::INTERNAL_SERVER_ERROR, format!("serialization failed: {e}")),
+            Err(e) => {
+                error_text(StatusCode::INTERNAL_SERVER_ERROR, format!("serialization failed: {e}"))
+            }
         }
     }
 }
@@ -192,9 +193,9 @@ impl PathParams for (String, String, String) {
 
 impl<S, T: PathParams> FromRequest<S> for Path<T> {
     fn from_request(req: &mut Request, _state: &S) -> std::result::Result<Self, Response> {
-        T::from_params(&req.params)
-            .map(Path)
-            .ok_or_else(|| error_text(StatusCode::BAD_REQUEST, "missing or malformed path parameters"))
+        T::from_params(&req.params).map(Path).ok_or_else(|| {
+            error_text(StatusCode::BAD_REQUEST, "missing or malformed path parameters")
+        })
     }
 }
 
@@ -236,12 +237,9 @@ pub struct Extension<T>(pub T);
 
 impl<S, T: Clone + Send + Sync + 'static> FromRequest<S> for Extension<T> {
     fn from_request(req: &mut Request, _state: &S) -> std::result::Result<Self, Response> {
-        req.parts
-            .extensions
-            .get::<T>()
-            .cloned()
-            .map(Extension)
-            .ok_or_else(|| error_text(StatusCode::INTERNAL_SERVER_ERROR, "missing request extension"))
+        req.parts.extensions.get::<T>().cloned().map(Extension).ok_or_else(|| {
+            error_text(StatusCode::INTERNAL_SERVER_ERROR, "missing request extension")
+        })
     }
 }
 
@@ -376,11 +374,8 @@ struct Route<S> {
 
 /// Match `path` against a route pattern, returning the captured parameters.
 fn match_path(segments: &[Segment], path: &str) -> Option<Vec<(String, String)>> {
-    let parts: Vec<&str> = if path == "/" {
-        Vec::new()
-    } else {
-        path.trim_start_matches('/').split('/').collect()
-    };
+    let parts: Vec<&str> =
+        if path == "/" { Vec::new() } else { path.trim_start_matches('/').split('/').collect() };
     if parts.len() != segments.len() {
         return None;
     }
@@ -434,10 +429,7 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
 
     /// Register the methods served at `pattern`.
     pub fn route(mut self, pattern: &str, methods: MethodRouter<S>) -> Self {
-        self.routes.push(Route {
-            segments: parse_pattern(pattern),
-            methods,
-        });
+        self.routes.push(Route { segments: parse_pattern(pattern), methods });
         self
     }
 
@@ -453,12 +445,7 @@ impl<S: Clone + Send + Sync + 'static> Router<S> {
 
     /// Attach the state and options, producing a servable [`App`].
     pub fn into_app(self, state: S, options: AppOptions) -> App<S> {
-        App {
-            routes: self.routes,
-            guard: self.guard,
-            state,
-            options,
-        }
+        App { routes: self.routes, guard: self.guard, state, options }
     }
 }
 
@@ -478,7 +465,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         let path = parts.uri.path().to_string();
         let origin = parts.headers.get(header::ORIGIN).cloned();
 
-        if method == Method::OPTIONS && parts.headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) {
+        if method == Method::OPTIONS
+            && parts.headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
+        {
             let mut response = StatusCode::OK.into_response();
             self.apply_cors(&mut response, origin.as_ref(), Some(&parts.headers));
             return response;
@@ -505,7 +494,9 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
                 continue;
             };
             path_matched = true;
-            let Some((_, handler)) = route.methods.handlers.iter().find(|(m, _)| *m == parts.method) else {
+            let Some((_, handler)) =
+                route.methods.handlers.iter().find(|(m, _)| *m == parts.method)
+            else {
                 continue;
             };
 
@@ -525,24 +516,23 @@ impl<S: Clone + Send + Sync + 'static> App<S> {
         }
     }
 
-    fn apply_cors(&self, response: &mut Response, origin: Option<&HeaderValue>, request_headers: Option<&HeaderMap>) {
+    fn apply_cors(
+        &self,
+        response: &mut Response,
+        origin: Option<&HeaderValue>,
+        request_headers: Option<&HeaderMap>,
+    ) {
         let Some(origin) = origin else {
             return;
         };
-        let allowed = self
-            .options
-            .cors_origins
-            .iter()
-            .any(|allowed| allowed.as_bytes() == origin.as_bytes());
+        let allowed =
+            self.options.cors_origins.iter().any(|allowed| allowed.as_bytes() == origin.as_bytes());
         if !allowed {
             return;
         }
         let headers = response.headers_mut();
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
-            HeaderValue::from_static("true"),
-        );
+        headers.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
         headers.append(header::VARY, HeaderValue::from_static("origin"));
         if let Some(request_headers) = request_headers {
             headers.insert(
@@ -632,15 +622,14 @@ mod tests {
         Json(value)
     }
 
-    async fn query_echo(Query(q): Query<std::collections::HashMap<String, String>>) -> Json<serde_json::Value> {
+    async fn query_echo(
+        Query(q): Query<std::collections::HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
         Json(serde_json::json!(q))
     }
 
     fn options() -> AppOptions {
-        AppOptions {
-            cors_origins: vec!["http://localhost:3000".to_string()],
-            max_body_size: 1024,
-        }
+        AppOptions { cors_origins: vec!["http://localhost:3000".to_string()], max_body_size: 1024 }
     }
 
     fn app() -> App<()> {
@@ -698,18 +687,15 @@ mod tests {
 
     #[tokio::test]
     async fn json_body_round_trips() {
-        let response = app()
-            .dispatch(json_parts("/json"), Bytes::from_static(br#"{"a":1}"#))
-            .await;
+        let response = app().dispatch(json_parts("/json"), Bytes::from_static(br#"{"a":1}"#)).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body_string(response).await, r#"{"a":1}"#);
     }
 
     #[tokio::test]
     async fn json_body_without_content_type_is_rejected() {
-        let response = app()
-            .dispatch(parts(Method::POST, "/json"), Bytes::from_static(br#"{"a":1}"#))
-            .await;
+        let response =
+            app().dispatch(parts(Method::POST, "/json"), Bytes::from_static(br#"{"a":1}"#)).await;
         assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 
@@ -784,11 +770,13 @@ mod tests {
             panic!("server did not start on {addr}");
         }
 
-        let ok = send(&addr, "GET /items/abc HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+        let ok =
+            send(&addr, "GET /items/abc HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
         assert!(ok.starts_with("HTTP/1.1 200"), "unexpected response: {ok}");
         assert!(ok.ends_with("abc"), "unexpected body: {ok}");
 
-        let missing = send(&addr, "GET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+        let missing =
+            send(&addr, "GET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
         assert!(missing.starts_with("HTTP/1.1 404"), "unexpected response: {missing}");
     }
 

@@ -16,7 +16,7 @@ use anyhow::Result;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use tpt_cerebrum_api::{AppState, ApiConfig, serve};
+use tpt_cerebrum_api::{serve, ApiConfig, AppState};
 use tpt_cerebrum_audit::{AuditConfig, AuditLedger};
 use tpt_cerebrum_capability::{CapabilityVerifier, RootKeyPair};
 use tpt_cerebrum_chronos::{ChronosModule, ErpConfig, LfpAnalysisConfig, SpikeSortingConfig};
@@ -111,9 +111,10 @@ mod volumetric_config_tests {
 
     #[test]
     fn explicit_scheme_is_kept() {
-        let config = volumetric_config_from_lookup(lookup(&[
-            ("MINIO_ENDPOINT", "https://store.example:9000"),
-        ]));
+        let config = volumetric_config_from_lookup(lookup(&[(
+            "MINIO_ENDPOINT",
+            "https://store.example:9000",
+        )]));
         assert_eq!(config.endpoint.as_deref(), Some("https://store.example:9000"));
     }
 }
@@ -234,9 +235,10 @@ async fn main() -> Result<()> {
             }
         }
     }
-    let core = Arc::new(core.ok_or_else(|| {
-        anyhow::anyhow!("Core init failed after 30 attempts: {:?}", last_err)
-    })?);
+    let core =
+        Arc::new(core.ok_or_else(|| {
+            anyhow::anyhow!("Core init failed after 30 attempts: {:?}", last_err)
+        })?);
 
     // --- Domain modules ---------------------------------------------------------
     let nexus = Arc::new(NexusModule::new(

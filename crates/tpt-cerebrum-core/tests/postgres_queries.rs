@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use chrono::Utc;
 use tpt_cerebrum_audit::AuditConfig;
-use tpt_cerebrum_capability::{Action, CapabilityToken, CapabilityVerifier, DataClass, RootKeyPair};
-use tpt_cerebrum_connectome_store::ConnectomeStore;
-use tpt_cerebrum_core::{
-    Cohort, CoreConfig, CerebrumCore, DataClassRegistry, Session, Subject,
+use tpt_cerebrum_capability::{
+    Action, CapabilityToken, CapabilityVerifier, DataClass, RootKeyPair,
 };
+use tpt_cerebrum_connectome_store::ConnectomeStore;
+use tpt_cerebrum_core::{CerebrumCore, Cohort, CoreConfig, DataClassRegistry, Session, Subject};
 use tpt_cerebrum_tsdb::TsdbConfig;
 use tpt_cerebrum_volumetric::VolumetricConfig;
 use uuid::Uuid;
@@ -47,19 +47,25 @@ async fn every_postgres_query_round_trips() {
     let cohort_tok = token(&verifier, "cohort");
     let class_tok = token(&verifier, "data_class_registry");
 
-    let core = CerebrumCore::new(CoreConfig::new(
-        url.clone(),
-        ConnectomeStore::new(),
-        TsdbConfig { data_dir: dir.path().join("tsdb"), chunk_duration_ms: 100, ..Default::default() },
-        VolumetricConfig {
-            endpoint: Some("http://127.0.0.1:9".to_string()),
-            ..Default::default()
-        },
-        AuditConfig::new(dir.path().join("audit")),
-        verifier.clone(),
+    let core = CerebrumCore::new(
+        CoreConfig::new(
+            url.clone(),
+            ConnectomeStore::new(),
+            TsdbConfig {
+                data_dir: dir.path().join("tsdb"),
+                chunk_duration_ms: 100,
+                ..Default::default()
+            },
+            VolumetricConfig {
+                endpoint: Some("http://127.0.0.1:9".to_string()),
+                ..Default::default()
+            },
+            AuditConfig::new(dir.path().join("audit")),
+            verifier.clone(),
+        )
+        .await
+        .expect("migrations and config"),
     )
-    .await
-    .expect("migrations and config"))
     .await
     .expect("core");
 
@@ -147,23 +153,33 @@ async fn every_postgres_query_round_trips() {
 
     // Cold-cache core: every read below must come from PostgreSQL.
     let cold_dir = tempfile::tempdir().unwrap();
-    let cold = CerebrumCore::new(CoreConfig::new(
-        url.clone(),
-        ConnectomeStore::new(),
-        TsdbConfig { data_dir: cold_dir.path().join("tsdb"), chunk_duration_ms: 100, ..Default::default() },
-        VolumetricConfig {
-            endpoint: Some("http://127.0.0.1:9".to_string()),
-            ..Default::default()
-        },
-        AuditConfig::new(cold_dir.path().join("audit")),
-        verifier.clone(),
+    let cold = CerebrumCore::new(
+        CoreConfig::new(
+            url.clone(),
+            ConnectomeStore::new(),
+            TsdbConfig {
+                data_dir: cold_dir.path().join("tsdb"),
+                chunk_duration_ms: 100,
+                ..Default::default()
+            },
+            VolumetricConfig {
+                endpoint: Some("http://127.0.0.1:9".to_string()),
+                ..Default::default()
+            },
+            AuditConfig::new(cold_dir.path().join("audit")),
+            verifier.clone(),
+        )
+        .await
+        .expect("cold config"),
     )
-    .await
-    .expect("cold config"))
     .await
     .expect("cold core");
 
-    let got = cold.get_subject(&subject_tok, &subject_id).await.expect("get_subject").expect("subject exists");
+    let got = cold
+        .get_subject(&subject_tok, &subject_id)
+        .await
+        .expect("get_subject")
+        .expect("subject exists");
     assert_eq!(got.species, "mouse");
     assert_eq!(got.date_of_birth, None);
 
@@ -176,18 +192,25 @@ async fn every_postgres_query_round_trips() {
         .expect("list_subjects by cohort");
     assert_eq!(in_cohort.len(), 1);
 
-    let members = cold.get_cohort_members(&cohort_tok, &cohort_id).await.expect("get_cohort_members");
+    let members =
+        cold.get_cohort_members(&cohort_tok, &cohort_id).await.expect("get_cohort_members");
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].id, subject_id);
 
-    let got_session = cold.get_session(&session_tok, &session_id).await.expect("get_session").expect("session exists");
+    let got_session = cold
+        .get_session(&session_tok, &session_id)
+        .await
+        .expect("get_session")
+        .expect("session exists");
     assert_eq!(got_session.subject_id, subject_id);
 
-    let sessions = cold.list_sessions(&session_tok, &subject_id, 100, 0).await.expect("list_sessions");
+    let sessions =
+        cold.list_sessions(&session_tok, &subject_id, 100, 0).await.expect("list_sessions");
     assert_eq!(sessions.len(), 1);
 
     let classes = cold.list_data_classes(&class_tok).await.expect("list_data_classes");
-    let found = classes.iter().find(|c| c.class_name == class_name).expect("registered class listed");
+    let found =
+        classes.iter().find(|c| c.class_name == class_name).expect("registered class listed");
     assert_eq!(found.retention_days, Some(30));
     assert!(found.requires_irb);
 }
