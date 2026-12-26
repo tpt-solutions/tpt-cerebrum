@@ -214,3 +214,6 @@ cargo = { level = "warn", priority = -1 }
 [patch.crates-io]
 # Local fork of dicom-dump 0.10.0 without colour output (drops owo-colors / supports-color, Apache-2.0-only). See third_party/dicom-dump/FORK.md.
 dicom-dump = { path = "third_party/dicom-dump" }
+# Local fork of rustls-webpki 0.103.17 without the ring dependency (ring is Apache-2.0 AND ISC).
+# See third_party/rustls-webpki/FORK.md.
+rustls-webpki = { path = "third_party/rustls-webpki" }
