@@ -37,7 +37,7 @@ pub enum AuditError {
     Io(#[from] std::io::Error),
 }
 
-/// Audit event schema matching the Arrow schema
+/// Audit event schema
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuditEvent {
     /// Unique event identifier
