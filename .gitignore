@@ -20,6 +20,8 @@ build/
 
 # Local data volumes
 data/
+# ...but the vendored rustls-webpki crate needs its src/data/ (include_bytes! inputs)
+!third_party/rustls-webpki/src/data/
 deploy/minio-data/
 deploy/connectome-store-data/
 deploy/tsdb-data/
