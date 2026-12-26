@@ -16,11 +16,14 @@ use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, Transaction};
 use thiserror::Error;
 use tokio::sync::Semaphore;
+use tokio_postgres::Row;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+pub mod postgres;
+use postgres::{connect_pool, run_migrations, PgClient, PgPool};
 
 use tpt_cerebrum_connectome_store::{
     ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics, NodeType, Subgraph,
@@ -60,7 +63,13 @@ pub struct SimulationPersistReceipt {
 #[derive(Error, Debug)]
 pub enum CoreError {
     #[error("Database error: {0}")]
-    DatabaseError(#[from] sqlx::Error),
+    DatabaseError(#[from] tokio_postgres::Error),
+    #[error("Connection pool error: {0}")]
+    PoolError(#[from] deadpool_postgres::PoolError),
+    #[error("TLS configuration error: {0}")]
+    TlsError(#[from] tpt_cerebrum_tls::TlsError),
+    #[error("Migration {version} ({description}) was changed after it was applied")]
+    MigrationChecksumMismatch { version: i64, description: String },
     #[error("Capability error: {0}")]
     CapabilityError(#[from] tpt_cerebrum_capability::CapabilityError),
     #[error("Audit error: {0}")]
@@ -116,8 +125,8 @@ impl CoreConfig {
     }
 
     async fn run_migrations(&self) -> Result<()> {
-        let pool = PgPool::connect(&self.database_url).await?;
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        let pool = connect_pool(&self.database_url).await?;
+        run_migrations(&pool).await?;
         Ok(())
     }
 }
@@ -138,7 +147,7 @@ pub struct CerebrumCore {
 }
 
 /// Subject entity
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subject {
     pub id: String,
     pub external_id: Option<String>,
@@ -152,7 +161,7 @@ pub struct Subject {
 }
 
 /// Session entity
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
     pub subject_id: String,
@@ -165,7 +174,7 @@ pub struct Session {
 }
 
 /// Cohort entity
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cohort {
     pub id: String,
     pub name: String,
@@ -175,7 +184,7 @@ pub struct Cohort {
 }
 
 /// Cohort membership
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CohortMembership {
     pub cohort_id: String,
     pub subject_id: String,
@@ -184,7 +193,7 @@ pub struct CohortMembership {
 }
 
 /// Data class registry entry
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DataClassRegistry {
     pub class_name: String,
     pub description: String,
@@ -193,10 +202,68 @@ pub struct DataClassRegistry {
     pub created_at: DateTime<Utc>,
 }
 
+// Row mapping: column names must match the SELECT/RETURNING lists in the queries below.
+
+fn subject_from_row(row: &Row) -> Result<Subject, tokio_postgres::Error> {
+    Ok(Subject {
+        id: row.try_get("id")?,
+        external_id: row.try_get("external_id")?,
+        species: row.try_get("species")?,
+        strain: row.try_get("strain")?,
+        sex: row.try_get("sex")?,
+        date_of_birth: row.try_get("date_of_birth")?,
+        genotype: row.try_get("genotype")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn session_from_row(row: &Row) -> Result<Session, tokio_postgres::Error> {
+    Ok(Session {
+        id: row.try_get("id")?,
+        subject_id: row.try_get("subject_id")?,
+        session_type: row.try_get("session_type")?,
+        start_time: row.try_get("start_time")?,
+        end_time: row.try_get("end_time")?,
+        description: row.try_get("description")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn cohort_from_row(row: &Row) -> Result<Cohort, tokio_postgres::Error> {
+    Ok(Cohort {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn cohort_membership_from_row(row: &Row) -> Result<CohortMembership, tokio_postgres::Error> {
+    Ok(CohortMembership {
+        cohort_id: row.try_get("cohort_id")?,
+        subject_id: row.try_get("subject_id")?,
+        added_at: row.try_get("added_at")?,
+        added_by: row.try_get("added_by")?,
+    })
+}
+
+fn data_class_from_row(row: &Row) -> Result<DataClassRegistry, tokio_postgres::Error> {
+    Ok(DataClassRegistry {
+        class_name: row.try_get("class_name")?,
+        description: row.try_get("description")?,
+        requires_irb: row.try_get("requires_irb")?,
+        retention_days: row.try_get("retention_days")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
 impl CerebrumCore {
     /// Create a new core data access layer
     pub async fn new(config: CoreConfig) -> Result<Self> {
-        let pg_pool = PgPool::connect(&config.database_url).await?;
+        let pg_pool = connect_pool(&config.database_url).await?;
         let tsdb = TimeSeriesDb::new(config.tsdb_config.clone()).await?;
         let volumetric = VolumetricStore::new(config.volumetric_config.clone()).await?;
         let audit_ledger = AuditLedger::new(config.audit_config.clone()).await?;
@@ -217,6 +284,11 @@ impl CerebrumCore {
     /// Get the PostgreSQL pool
     pub fn pg_pool(&self) -> &PgPool {
         &self.pg_pool
+    }
+
+    /// Check out a pooled connection.
+    async fn client(&self) -> Result<PgClient, CoreError> {
+        Ok(self.pg_pool.get().await?)
     }
 
     /// Get the connectome store
@@ -327,25 +399,29 @@ impl CerebrumCore {
         self.verify_and_audit(token, "subject", "write", None, None, None, AuditOutcome::Success)
             .await?;
 
-        let mut tx = self.pg_pool.begin().await?;
-        let subject = sqlx::query_as::<_, Subject>(
-            r#"
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        let row = tx
+            .query_one(
+                r#"
             INSERT INTO subjects (id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at
             "#,
-        )
-        .bind(&subject.id)
-        .bind(&subject.external_id)
-        .bind(&subject.species)
-        .bind(&subject.strain)
-        .bind(&subject.sex)
-        .bind(subject.date_of_birth)
-        .bind(&subject.genotype)
-        .bind(subject.created_at)
-        .bind(subject.updated_at)
-        .fetch_one(&mut *tx)
-        .await?;
+                &[
+                    &subject.id,
+                    &subject.external_id,
+                    &subject.species,
+                    &subject.strain,
+                    &subject.sex,
+                    &subject.date_of_birth,
+                    &subject.genotype,
+                    &subject.created_at,
+                    &subject.updated_at,
+                ],
+            )
+            .await?;
+        let subject = subject_from_row(&row)?;
 
         tx.commit().await?;
         self.subject_cache.insert(subject.id.clone(), subject.clone());
@@ -374,12 +450,15 @@ impl CerebrumCore {
             return Ok(Some(subject.clone()));
         }
 
-        let subject = sqlx::query_as::<_, Subject>(
-            "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects WHERE id = $1",
-        )
-        .bind(subject_id)
-        .fetch_optional(&self.pg_pool)
-        .await?;
+        let client = self.client().await?;
+        let subject = client
+            .query_opt(
+                "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects WHERE id = $1",
+                &[&subject_id],
+            )
+            .await?
+            .map(|row| subject_from_row(&row))
+            .transpose()?;
 
         if let Some(ref s) = subject {
             self.subject_cache.insert(s.id.clone(), s.clone());
@@ -407,9 +486,11 @@ impl CerebrumCore {
         )
         .await?;
 
-        let subjects = if let Some(cohort) = cohort_id {
-            sqlx::query_as::<_, Subject>(
-                r#"
+        let client = self.client().await?;
+        let rows = if let Some(cohort) = cohort_id {
+            client
+                .query(
+                    r#"
                 SELECT s.id, s.external_id, s.species, s.strain, s.sex, s.date_of_birth, s.genotype, s.created_at, s.updated_at
                 FROM subjects s
                 JOIN cohort_memberships cm ON s.id = cm.subject_id
@@ -417,22 +498,19 @@ impl CerebrumCore {
                 ORDER BY s.created_at DESC
                 LIMIT $2 OFFSET $3
                 "#,
-            )
-            .bind(cohort)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&self.pg_pool)
-            .await?
+                    &[&cohort, &limit, &offset],
+                )
+                .await?
         } else {
-            sqlx::query_as::<_, Subject>(
-                "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-            )
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&self.pg_pool)
-            .await?
+            client
+                .query(
+                    "SELECT id, external_id, species, strain, sex, date_of_birth, genotype, created_at, updated_at FROM subjects ORDER BY created_at DESC LIMIT $1 OFFSET $2",
+                    &[&limit, &offset],
+                )
+                .await?
         };
 
+        let subjects = rows.iter().map(subject_from_row).collect::<Result<Vec<_>, _>>()?;
         Ok(subjects)
     }
 
@@ -457,24 +535,28 @@ impl CerebrumCore {
         )
         .await?;
 
-        let mut tx = self.pg_pool.begin().await?;
-        let session = sqlx::query_as::<_, Session>(
-            r#"
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        let row = tx
+            .query_one(
+                r#"
             INSERT INTO sessions (id, subject_id, session_type, start_time, end_time, description, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id, subject_id, session_type, start_time, end_time, description, created_at, updated_at
             "#,
-        )
-        .bind(&session.id)
-        .bind(&session.subject_id)
-        .bind(&session.session_type)
-        .bind(session.start_time)
-        .bind(session.end_time)
-        .bind(&session.description)
-        .bind(session.created_at)
-        .bind(session.updated_at)
-        .fetch_one(&mut *tx)
-        .await?;
+                &[
+                    &session.id,
+                    &session.subject_id,
+                    &session.session_type,
+                    &session.start_time,
+                    &session.end_time,
+                    &session.description,
+                    &session.created_at,
+                    &session.updated_at,
+                ],
+            )
+            .await?;
+        let session = session_from_row(&row)?;
 
         tx.commit().await?;
         self.session_cache.insert(session.id.clone(), session.clone());
@@ -494,12 +576,15 @@ impl CerebrumCore {
             return Ok(Some(session.clone()));
         }
 
-        let session = sqlx::query_as::<_, Session>(
-            "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE id = $1",
-        )
-        .bind(session_id)
-        .fetch_optional(&self.pg_pool)
-        .await?;
+        let client = self.client().await?;
+        let session = client
+            .query_opt(
+                "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE id = $1",
+                &[&session_id],
+            )
+            .await?
+            .map(|row| session_from_row(&row))
+            .transpose()?;
 
         if let Some(ref s) = session {
             self.session_cache.insert(s.id.clone(), s.clone());
@@ -527,15 +612,14 @@ impl CerebrumCore {
         )
         .await?;
 
-        let sessions = sqlx::query_as::<_, Session>(
-            "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE subject_id = $1 ORDER BY start_time DESC LIMIT $2 OFFSET $3",
-        )
-        .bind(subject_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pg_pool)
-        .await?;
-
+        let client = self.client().await?;
+        let rows = client
+            .query(
+                "SELECT id, subject_id, session_type, start_time, end_time, description, created_at, updated_at FROM sessions WHERE subject_id = $1 ORDER BY start_time DESC LIMIT $2 OFFSET $3",
+                &[&subject_id, &limit, &offset],
+            )
+            .await?;
+        let sessions = rows.iter().map(session_from_row).collect::<Result<Vec<_>, _>>()?;
         Ok(sessions)
     }
 
@@ -548,21 +632,25 @@ impl CerebrumCore {
         self.verify_and_audit(token, "cohort", "write", None, None, None, AuditOutcome::Success)
             .await?;
 
-        let mut tx = self.pg_pool.begin().await?;
-        let cohort = sqlx::query_as::<_, Cohort>(
-            r#"
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        let row = tx
+            .query_one(
+                r#"
             INSERT INTO cohorts (id, name, description, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING id, name, description, created_at, updated_at
             "#,
-        )
-        .bind(&cohort.id)
-        .bind(&cohort.name)
-        .bind(&cohort.description)
-        .bind(cohort.created_at)
-        .bind(cohort.updated_at)
-        .fetch_one(&mut *tx)
-        .await?;
+                &[
+                    &cohort.id,
+                    &cohort.name,
+                    &cohort.description,
+                    &cohort.created_at,
+                    &cohort.updated_at,
+                ],
+            )
+            .await?;
+        let cohort = cohort_from_row(&row)?;
 
         tx.commit().await?;
         self.cohort_cache.insert(cohort.id.clone(), cohort.clone());
@@ -588,19 +676,19 @@ impl CerebrumCore {
         )
         .await?;
 
-        let membership = sqlx::query_as::<_, CohortMembership>(
-            r#"
+        let added_at = Utc::now();
+        let client = self.client().await?;
+        let row = client
+            .query_one(
+                r#"
             INSERT INTO cohort_memberships (cohort_id, subject_id, added_at, added_by)
             VALUES ($1, $2, $3, $4)
             RETURNING cohort_id, subject_id, added_at, added_by
             "#,
-        )
-        .bind(cohort_id)
-        .bind(subject_id)
-        .bind(Utc::now())
-        .bind(added_by)
-        .fetch_one(&self.pg_pool)
-        .await?;
+                &[&cohort_id, &subject_id, &added_at, &added_by],
+            )
+            .await?;
+        let membership = cohort_membership_from_row(&row)?;
 
         Ok(membership)
     }
@@ -622,19 +710,20 @@ impl CerebrumCore {
         )
         .await?;
 
-        let subjects = sqlx::query_as::<_, Subject>(
-            r#"
+        let client = self.client().await?;
+        let rows = client
+            .query(
+                r#"
             SELECT s.id, s.external_id, s.species, s.strain, s.sex, s.date_of_birth, s.genotype, s.created_at, s.updated_at
             FROM subjects s
             JOIN cohort_memberships cm ON s.id = cm.subject_id
             WHERE cm.cohort_id = $1
             ORDER BY s.created_at DESC
             "#,
-        )
-        .bind(cohort_id)
-        .fetch_all(&self.pg_pool)
-        .await?;
-
+                &[&cohort_id],
+            )
+            .await?;
+        let subjects = rows.iter().map(subject_from_row).collect::<Result<Vec<_>, _>>()?;
         Ok(subjects)
     }
 
@@ -659,20 +748,24 @@ impl CerebrumCore {
         )
         .await?;
 
-        let class = sqlx::query_as::<_, DataClassRegistry>(
-            r#"
+        let client = self.client().await?;
+        let row = client
+            .query_one(
+                r#"
             INSERT INTO data_class_registry (class_name, description, requires_irb, retention_days, created_at)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING class_name, description, requires_irb, retention_days, created_at
             "#,
-        )
-        .bind(&class.class_name)
-        .bind(&class.description)
-        .bind(class.requires_irb)
-        .bind(class.retention_days)
-        .bind(class.created_at)
-        .fetch_one(&self.pg_pool)
-        .await?;
+                &[
+                    &class.class_name,
+                    &class.description,
+                    &class.requires_irb,
+                    &class.retention_days,
+                    &class.created_at,
+                ],
+            )
+            .await?;
+        let class = data_class_from_row(&row)?;
 
         Ok(class)
     }
@@ -693,12 +786,14 @@ impl CerebrumCore {
         )
         .await?;
 
-        let classes = sqlx::query_as::<_, DataClassRegistry>(
-            "SELECT class_name, description, requires_irb, retention_days, created_at FROM data_class_registry ORDER BY class_name",
-        )
-        .fetch_all(&self.pg_pool)
-        .await?;
-
+        let client = self.client().await?;
+        let rows = client
+            .query(
+                "SELECT class_name, description, requires_irb, retention_days, created_at FROM data_class_registry ORDER BY class_name",
+                &[],
+            )
+            .await?;
+        let classes = rows.iter().map(data_class_from_row).collect::<Result<Vec<_>, _>>()?;
         Ok(classes)
     }
 
@@ -1101,45 +1196,53 @@ impl CerebrumCore {
 
         let connectome_ref = format!("connectome:{subject_id}");
 
-        let mut tx = self.pg_pool.begin().await?;
-        sqlx::query(
+        let parameters_json = serde_json::to_value(parameters).context("parameter serialization")?;
+        let duration_ms = duration_ms as f64;
+        let dt_ms = dt_ms as f64;
+        let output_created_at = Utc::now();
+
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        tx.execute(
             r#"
             INSERT INTO simulation_runs
                 (run_id, subject_id, session_id, model_type, solver, gpu_accelerated,
                  duration_ms, dt_ms, parameters, created_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             "#,
+            &[
+                &run_id,
+                &subject_id,
+                &session_id,
+                &model_type,
+                &solver,
+                &gpu_accelerated,
+                &duration_ms,
+                &dt_ms,
+                &parameters_json,
+                &computed_at,
+            ],
         )
-        .bind(run_id)
-        .bind(subject_id)
-        .bind(session_id)
-        .bind(model_type)
-        .bind(solver)
-        .bind(gpu_accelerated)
-        .bind(duration_ms as f64)
-        .bind(dt_ms as f64)
-        .bind(serde_json::to_value(parameters).context("parameter serialization")?)
-        .bind(computed_at)
-        .execute(&mut *tx)
         .await?;
 
-        sqlx::query(
+        tx.execute(
             r#"
             INSERT INTO simulation_outputs
                 (run_id, subject_id, session_id, connectome_ref, trajectory_key,
                  lfp_key, mean_output, created_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
+            &[
+                &run_id,
+                &subject_id,
+                &session_id,
+                &connectome_ref,
+                &trajectory_key,
+                &lfp_key,
+                &mean_output,
+                &output_created_at,
+            ],
         )
-        .bind(run_id)
-        .bind(subject_id)
-        .bind(session_id)
-        .bind(&connectome_ref)
-        .bind(&trajectory_key)
-        .bind(&lfp_key)
-        .bind(mean_output)
-        .bind(Utc::now())
-        .execute(&mut *tx)
         .await?;
         tx.commit().await?;
 

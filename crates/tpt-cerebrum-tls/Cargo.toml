@@ -1,0 +1,20 @@
+[package]
+name = "tpt-cerebrum-tls"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+repository = { workspace = true }
+description = "TLS client configuration for tpt-cerebrum, built on the pure-Rust tpt-crypto-rustls provider"
+readme = "README.md"
+keywords = ["tls", "rustls", "postgres", "s3"]
+categories = ["cryptography", "network-programming"]
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+rustls ={ version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+rustls-pki-types = "1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12"] }
+tpt-crypto-rustls = { git = "https://github.com/tpt-solutions/tpt-crypto-rustls", rev = "a1ecc9a029ced36df585f8fa1b2938bd6b7441e8" }

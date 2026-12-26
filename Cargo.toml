@@ -22,6 +22,7 @@ members = [
     "crates/tpt-cerebrum-harmonize",
     "crates/tpt-cerebrum-federation",
     "crates/tpt-cerebrum-soma",
+    "crates/tpt-cerebrum-tls",
 ]
 
 [workspace.package]
