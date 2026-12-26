@@ -79,16 +79,25 @@ impl AuditEvent {
         prev_row_hash: Option<String>,
         sequence: u64,
     ) -> Self {
-        let timestamp_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as i64;
+        let timestamp_ns =
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() as i64;
 
         let event_id = Uuid::new_v4().to_string();
 
         // Compute row hash
-        let row_hash = Self::compute_hash(&prev_row_hash, &event_id, &actor, &resource_class, &action,
-            &subject_scope, &cohort_scope, timestamp_ns, &query_fingerprint, &outcome, sequence);
+        let row_hash = Self::compute_hash(
+            &prev_row_hash,
+            &event_id,
+            &actor,
+            &resource_class,
+            &action,
+            &subject_scope,
+            &cohort_scope,
+            timestamp_ns,
+            &query_fingerprint,
+            &outcome,
+            sequence,
+        );
 
         Self {
             event_id,
@@ -193,7 +202,7 @@ impl AuditLedger {
     /// Open or create an audit ledger at the given path
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let db = sled::open(path)?;
-        
+
         // Initialize state from existing data
         let (latest_hash, latest_sequence) = Self::load_state(&db)?;
 
@@ -370,7 +379,8 @@ impl AuditLedger {
                     index: event.sequence,
                     expected: expected_sequence.to_string(),
                     actual: event.sequence.to_string(),
-                }.into());
+                }
+                .into());
             }
 
             // Verify hash chain
@@ -379,7 +389,8 @@ impl AuditLedger {
                     index: event.sequence,
                     expected: prev_hash.unwrap_or_else(|| "GENESIS".to_string()),
                     actual: event.prev_row_hash.unwrap_or_else(|| "GENESIS".to_string()),
-                }.into());
+                }
+                .into());
             }
 
             // Verify event's own hash
@@ -388,7 +399,8 @@ impl AuditLedger {
                     index: event.sequence,
                     expected: event.row_hash.clone(),
                     actual: "HASH_MISMATCH".to_string(),
-                }.into());
+                }
+                .into());
             }
 
             prev_hash = Some(event.row_hash.clone());
@@ -516,7 +528,8 @@ impl AuditLedger {
         let end_ns = end.timestamp_nanos_opt().unwrap_or(i64::MAX);
 
         let events = self.by_time_range(start_ns, end_ns)?;
-        let filtered: Vec<_> = events.into_iter()
+        let filtered: Vec<_> = events
+            .into_iter()
             .filter(|e| {
                 let subject_match = subject.map_or(true, |s| e.subject_scope.as_deref() == Some(s));
                 let cohort_match = cohort.map_or(true, |c| e.cohort_scope.as_deref() == Some(c));
@@ -681,7 +694,8 @@ impl AuditMiddleware {
             return Err(tpt_cerebrum_capability::CapabilityError::InsufficientScope {
                 required: format!("{:?} on {:?}", action, resource_class),
                 actual: format!("{:?} on {:?}", token.action, token.resource_class),
-            }.into());
+            }
+            .into());
         }
 
         // Log successful access
@@ -726,9 +740,9 @@ enum Commands {
         #[arg(long)]
         cohort: Option<String>,
         #[arg(long)]
-        start: String,  // RFC3339
+        start: String, // RFC3339
         #[arg(long)]
-        end: String,    // RFC3339
+        end: String, // RFC3339
         #[arg(long)]
         output: Option<String>,
     },
@@ -775,7 +789,8 @@ impl Cli {
                 let start = seq.saturating_sub(count as u64);
                 let events = ledger.range(start, seq)?;
                 for event in events {
-                    println!("{} [{}] {} {} -> {}",
+                    println!(
+                        "{} [{}] {} {} -> {}",
                         event.timestamp().format("%Y-%m-%d %H:%M:%S"),
                         event.sequence,
                         event.actor,
@@ -848,15 +863,17 @@ mod tests {
         let dir = tempdir().unwrap();
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
-        let event = ledger.append(
-            "researcher_1".to_string(),
-            "eeg_raw".to_string(),
-            "read".to_string(),
-            Some("subject_1".to_string()),
-            Some("cohort_1".to_string()),
-            Some("query_123".to_string()),
-            "success".to_string(),
-        ).unwrap();
+        let event = ledger
+            .append(
+                "researcher_1".to_string(),
+                "eeg_raw".to_string(),
+                "read".to_string(),
+                Some("subject_1".to_string()),
+                Some("cohort_1".to_string()),
+                Some("query_123".to_string()),
+                "success".to_string(),
+            )
+            .unwrap();
 
         assert_eq!(event.sequence, 1);
         assert_eq!(ledger.latest_sequence(), 1);
@@ -873,15 +890,17 @@ mod tests {
 
         // Add several events
         for i in 1..=5 {
-            ledger.append(
-                "researcher_1".to_string(),
-                "eeg_raw".to_string(),
-                "read".to_string(),
-                None,
-                None,
-                None,
-                "success".to_string(),
-            ).unwrap();
+            ledger
+                .append(
+                    "researcher_1".to_string(),
+                    "eeg_raw".to_string(),
+                    "read".to_string(),
+                    None,
+                    None,
+                    None,
+                    "success".to_string(),
+                )
+                .unwrap();
         }
 
         // Verify integrity
@@ -893,19 +912,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
-        ledger.append(
-            "researcher_1".to_string(),
-            "eeg_raw".to_string(),
-            "read".to_string(),
-            None,
-            None,
-            None,
-            "success".to_string(),
-        ).unwrap();
+        ledger
+            .append(
+                "researcher_1".to_string(),
+                "eeg_raw".to_string(),
+                "read".to_string(),
+                None,
+                None,
+                None,
+                "success".to_string(),
+            )
+            .unwrap();
 
         // Corrupt the database directly
         let key = 1u64.to_be_bytes();
-        let mut event: AuditEvent = serde_json::from_slice(&ledger.db.get(&key).unwrap().unwrap()).unwrap();
+        let mut event: AuditEvent =
+            serde_json::from_slice(&ledger.db.get(&key).unwrap().unwrap()).unwrap();
         event.actor = "tampered".to_string();
         ledger.db.insert(key, serde_json::to_vec(&event).unwrap()).unwrap();
 
@@ -922,32 +944,32 @@ mod tests {
         let start = now - chrono::Duration::hours(1);
         let end = now + chrono::Duration::hours(1);
 
-        ledger.append(
-            "researcher_1".to_string(),
-            "eeg_raw".to_string(),
-            "read".to_string(),
-            Some("subject_1".to_string()),
-            Some("cohort_1".to_string()),
-            None,
-            "success".to_string(),
-        ).unwrap();
+        ledger
+            .append(
+                "researcher_1".to_string(),
+                "eeg_raw".to_string(),
+                "read".to_string(),
+                Some("subject_1".to_string()),
+                Some("cohort_1".to_string()),
+                None,
+                "success".to_string(),
+            )
+            .unwrap();
 
-        ledger.append(
-            "researcher_1".to_string(),
-            "eeg_raw".to_string(),
-            "write".to_string(),
-            Some("subject_1".to_string()),
-            Some("cohort_1".to_string()),
-            None,
-            "denied".to_string(),
-        ).unwrap();
+        ledger
+            .append(
+                "researcher_1".to_string(),
+                "eeg_raw".to_string(),
+                "write".to_string(),
+                Some("subject_1".to_string()),
+                Some("cohort_1".to_string()),
+                None,
+                "denied".to_string(),
+            )
+            .unwrap();
 
-        let report = ledger.compliance_report(
-            Some("subject_1"),
-            Some("cohort_1"),
-            start,
-            end,
-        ).unwrap();
+        let report =
+            ledger.compliance_report(Some("subject_1"), Some("cohort_1"), start, end).unwrap();
 
         assert_eq!(report.total_events, 2);
         assert_eq!(report.by_action.get("read"), Some(&1));
@@ -961,15 +983,17 @@ mod tests {
         let dir = tempdir().unwrap();
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
-        ledger.append(
-            "researcher_1".to_string(),
-            "eeg_raw".to_string(),
-            "read".to_string(),
-            None,
-            None,
-            None,
-            "success".to_string(),
-        ).unwrap();
+        ledger
+            .append(
+                "researcher_1".to_string(),
+                "eeg_raw".to_string(),
+                "read".to_string(),
+                None,
+                None,
+                None,
+                "success".to_string(),
+            )
+            .unwrap();
 
         let export_path = dir.path().join("export.jsonl");
         let count = ledger.export_jsonl(&export_path).unwrap();
@@ -990,15 +1014,17 @@ mod tests {
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
         // A denied authentication/authorization attempt at the API boundary.
-        let denied = ledger.append(
-            "unknown".to_string(),
-            "authentication".to_string(),
-            "authenticate/invalid_token".to_string(),
-            None,
-            None,
-            Some(query_fingerprint("GET /connectome/metrics/subj-1")),
-            "denied".to_string(),
-        ).unwrap();
+        let denied = ledger
+            .append(
+                "unknown".to_string(),
+                "authentication".to_string(),
+                "authenticate/invalid_token".to_string(),
+                None,
+                None,
+                Some(query_fingerprint("GET /connectome/metrics/subj-1")),
+                "denied".to_string(),
+            )
+            .unwrap();
 
         assert_eq!(denied.outcome, "denied");
         assert!(denied.event_id.len() > 0);

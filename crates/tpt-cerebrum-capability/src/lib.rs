@@ -336,14 +336,18 @@ impl CapabilityToken {
         if new_resource != self.resource_class {
             return Err(CapabilityError::AttenuationNotAllowed(
                 "Resource class cannot be changed in attenuation".to_string(),
-            ).into());
+            )
+            .into());
         }
 
         // Action must be implied by parent
         if !self.action.implies(&new_action) {
-            return Err(CapabilityError::AttenuationNotAllowed(
-                format!("Action {} not implied by parent action {}", new_action.as_str(), self.action.as_str()),
-            ).into());
+            return Err(CapabilityError::AttenuationNotAllowed(format!(
+                "Action {} not implied by parent action {}",
+                new_action.as_str(),
+                self.action.as_str()
+            ))
+            .into());
         }
 
         // Cohort scope must be subset (or same)
@@ -352,7 +356,8 @@ impl CapabilityToken {
             if parent != child {
                 return Err(CapabilityError::AttenuationNotAllowed(
                     "Cohort scope cannot be expanded in attenuation".to_string(),
-                ).into());
+                )
+                .into());
             }
         }
 
@@ -362,7 +367,8 @@ impl CapabilityToken {
             if parent != child {
                 return Err(CapabilityError::AttenuationNotAllowed(
                     "Dataset scope cannot be expanded in attenuation".to_string(),
-                ).into());
+                )
+                .into());
             }
         }
 
@@ -372,7 +378,8 @@ impl CapabilityToken {
             if !child.iter().all(|n| parent.contains(n)) {
                 return Err(CapabilityError::AttenuationNotAllowed(
                     "Node scope cannot be expanded in attenuation".to_string(),
-                ).into());
+                )
+                .into());
             }
         }
 
@@ -406,8 +413,8 @@ impl CapabilityToken {
         let sig_bytes = URL_SAFE_NO_PAD
             .decode(&self.signature)
             .map_err(|_| CapabilityError::InvalidSignature)?;
-        let signature = Signature::from_slice(&sig_bytes)
-            .map_err(|_| CapabilityError::InvalidSignature)?;
+        let signature =
+            Signature::from_slice(&sig_bytes).map_err(|_| CapabilityError::InvalidSignature)?;
         root_verifying_key
             .verify_strict(&self.signing_bytes()?, &signature)
             .map_err(|_| CapabilityError::InvalidSignature)?;
@@ -451,7 +458,13 @@ impl CapabilityToken {
     }
 
     /// Check if token has scope for given resource/action
-    pub fn has_scope(&self, resource: &DataClass, action: Action, cohort: Option<&str>, dataset: Option<&str>) -> bool {
+    pub fn has_scope(
+        &self,
+        resource: &DataClass,
+        action: Action,
+        cohort: Option<&str>,
+        dataset: Option<&str>,
+    ) -> bool {
         if self.resource_class != *resource {
             return false;
         }
@@ -533,7 +546,11 @@ impl RootKeyPair {
     pub fn from_pem(pem: &str) -> Result<Self> {
         // Simplified - in production use proper PEM parsing
         let key_bytes = base64::decode(pem)?;
-        let signing_key = SigningKey::from_bytes(&key_bytes.try_into().map_err(|_| CapabilityError::KeyError("Invalid key length".to_string()))?);
+        let signing_key = SigningKey::from_bytes(
+            &key_bytes
+                .try_into()
+                .map_err(|_| CapabilityError::KeyError("Invalid key length".to_string()))?,
+        );
         let verifying_key = signing_key.verifying_key();
         Ok(Self { signing_key, verifying_key })
     }
@@ -601,11 +618,7 @@ pub struct CapabilityService {
 
 impl CapabilityService {
     pub fn new(root_key: RootKeyPair, default_ttl: Duration) -> Self {
-        Self {
-            root_key,
-            revocation_list: RevocationList::new(),
-            default_ttl,
-        }
+        Self { root_key, revocation_list: RevocationList::new(), default_ttl }
     }
 
     /// Issue a new root capability token
@@ -628,7 +641,10 @@ impl CapabilityService {
             dataset_scope,
         )?;
 
-        info!("Issued capability token {} for subject {} on {:?}", token.token_id, token.subject, token.resource_class);
+        info!(
+            "Issued capability token {} for subject {} on {:?}",
+            token.token_id, token.subject, token.resource_class
+        );
         Ok(token)
     }
 
@@ -672,10 +688,7 @@ pub struct CapabilityVerifier {
 impl CapabilityVerifier {
     /// Construct a verifier from a root key pair
     pub fn new(root_key: RootKeyPair) -> Self {
-        Self {
-            root_key: Arc::new(root_key),
-            revocation_list: RevocationList::new(),
-        }
+        Self { root_key: Arc::new(root_key), revocation_list: RevocationList::new() }
     }
 
     /// Verify a capability token (signature + revocation)
@@ -810,17 +823,18 @@ impl Cli {
                 let service = CapabilityService::new(root_key, Duration::from_secs(ttl));
 
                 let resource_class = DataClass::from_str(&resource);
-                let action = Action::from_str(&action).ok_or_else(|| anyhow::anyhow!("Invalid action"))?;
+                let action =
+                    Action::from_str(&action).ok_or_else(|| anyhow::anyhow!("Invalid action"))?;
 
-                let token = service.issue_token(subject, resource_class, action, cohort, dataset, None)?;
+                let token =
+                    service.issue_token(subject, resource_class, action, cohort, dataset, None)?;
                 println!("{}", token.to_string()?);
             }
             Commands::Verify { token, verifying_key } => {
                 let key_bytes = URL_SAFE_NO_PAD.decode(verifying_key)?;
-                let key_array: [u8; 32] = key_bytes
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| CapabilityError::KeyError("Invalid verifying key length".to_string()))?;
+                let key_array: [u8; 32] = key_bytes.as_slice().try_into().map_err(|_| {
+                    CapabilityError::KeyError("Invalid verifying key length".to_string())
+                })?;
                 let verifying_key = VerifyingKey::from_bytes(&key_array)?;
                 let token = CapabilityToken::from_string(&token)?;
                 token.verify(&verifying_key)?;
@@ -847,14 +861,16 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
 
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            Some("cohort_1".to_string()),
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                Some("cohort_1".to_string()),
+                None,
+                None,
+            )
+            .unwrap();
 
         assert!(service.verify_token(&token).is_ok());
         assert!(token.has_scope(&DataClass::EegRaw, Action::Read, Some("cohort_1"), None));
@@ -866,25 +882,29 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
 
-        let parent = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Write,
-            Some("cohort_1".to_string()),
-            None,
-            None,
-        ).unwrap();
+        let parent = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Write,
+                Some("cohort_1".to_string()),
+                None,
+                None,
+            )
+            .unwrap();
 
         // Attenuate to read-only
-        let child = parent.attenuate(
-            None,
-            Some(Action::Read),
-            None,
-            None,
-            None,
-            Duration::from_secs(1800),
-            root_key.signing_key(),
-        ).unwrap();
+        let child = parent
+            .attenuate(
+                None,
+                Some(Action::Read),
+                None,
+                None,
+                None,
+                Duration::from_secs(1800),
+                root_key.signing_key(),
+            )
+            .unwrap();
 
         assert_eq!(child.action, Action::Read);
         assert_eq!(child.parent_token_id, Some(parent.token_id.clone()));
@@ -896,14 +916,16 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
 
-        let parent = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            Some("cohort_1".to_string()),
-            None,
-            None,
-        ).unwrap();
+        let parent = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                Some("cohort_1".to_string()),
+                None,
+                None,
+            )
+            .unwrap();
 
         // Try to expand cohort scope - should fail
         let result = parent.attenuate(
@@ -924,14 +946,16 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
 
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let serialized = token.to_string().unwrap();
         let deserialized = CapabilityToken::from_string(&serialized).unwrap();
@@ -946,14 +970,16 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
 
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         assert!(service.verify_token(&token).is_ok());
 
@@ -966,14 +992,16 @@ mod tests {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_millis(10));
 
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         assert!(service.verify_token(&token).is_ok());
 
@@ -983,7 +1011,10 @@ mod tests {
 
     /// Re-encode a token after editing its JSON, so tests can tamper with a
     /// single field while leaving the signature untouched.
-    fn tamper(token: &CapabilityToken, edit: impl FnOnce(&mut serde_json::Value)) -> CapabilityToken {
+    fn tamper(
+        token: &CapabilityToken,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) -> CapabilityToken {
         let mut value = serde_json::to_value(token).unwrap();
         edit(&mut value);
         serde_json::from_value(value).unwrap()
@@ -993,14 +1024,16 @@ mod tests {
     fn test_tampered_fields_rejected() {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key, Duration::from_secs(3600));
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            Some("cohort_1".to_string()),
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                Some("cohort_1".to_string()),
+                None,
+                None,
+            )
+            .unwrap();
         assert!(service.verify_token(&token).is_ok());
 
         // Widening the action, the cohort, or the expiry must each invalidate the signature.
@@ -1012,7 +1045,10 @@ mod tests {
         for forged in [&widened_action, &widened_cohort, &extended_expiry] {
             let err = service.verify_token(forged).unwrap_err();
             assert!(
-                matches!(err.downcast_ref::<CapabilityError>(), Some(CapabilityError::InvalidSignature)),
+                matches!(
+                    err.downcast_ref::<CapabilityError>(),
+                    Some(CapabilityError::InvalidSignature)
+                ),
                 "tampered token must fail with InvalidSignature, got {err}"
             );
         }
@@ -1023,14 +1059,16 @@ mod tests {
         let issuer = CapabilityService::new(RootKeyPair::generate(), Duration::from_secs(3600));
         let other = CapabilityService::new(RootKeyPair::generate(), Duration::from_secs(3600));
 
-        let token = issuer.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let token = issuer
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         assert!(issuer.verify_token(&token).is_ok());
         assert!(other.verify_token(&token).is_err());
@@ -1042,14 +1080,16 @@ mod tests {
         // to mint a child token that the verifier accepts: the child needs a root signature.
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key.clone(), Duration::from_secs(3600));
-        let parent = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let parent = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // Attacker copies the parent's signature onto a widened child.
         let forged = tamper(&parent, |v| {
@@ -1062,7 +1102,15 @@ mod tests {
         // A child signed with the wrong key is also rejected.
         let attacker_key = RootKeyPair::generate();
         let attacker_child = parent
-            .attenuate(None, None, None, None, None, Duration::from_secs(60), root_key.signing_key())
+            .attenuate(
+                None,
+                None,
+                None,
+                None,
+                None,
+                Duration::from_secs(60),
+                root_key.signing_key(),
+            )
             .unwrap();
         assert!(service.verify_token(&attacker_child).is_ok());
         let by_attacker = CapabilityToken::new_root(
@@ -1073,7 +1121,8 @@ mod tests {
             attacker_key.signing_key(),
             None,
             None,
-        ).unwrap();
+        )
+        .unwrap();
         assert!(service.verify_token(&by_attacker).is_err());
     }
 
@@ -1081,14 +1130,16 @@ mod tests {
     fn test_signature_tamper_is_invalid_signature() {
         let root_key = RootKeyPair::generate();
         let service = CapabilityService::new(root_key, Duration::from_secs(3600));
-        let token = service.issue_token(
-            "researcher_1".to_string(),
-            DataClass::EegRaw,
-            Action::Read,
-            None,
-            None,
-            None,
-        ).unwrap();
+        let token = service
+            .issue_token(
+                "researcher_1".to_string(),
+                DataClass::EegRaw,
+                Action::Read,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // Flipping a character of the signature (not a fully-random garbage token)
         // must be rejected as an invalid signature.
@@ -1099,7 +1150,10 @@ mod tests {
             v["signature"] = serde_json::json!(chars.into_iter().collect::<String>());
         });
         let err = service.verify_token(&bad).unwrap_err();
-        assert!(matches!(err.downcast_ref::<CapabilityError>(), Some(CapabilityError::InvalidSignature)));
+        assert!(matches!(
+            err.downcast_ref::<CapabilityError>(),
+            Some(CapabilityError::InvalidSignature)
+        ));
     }
 
     /// Phase 4 capability extension: a token can be attenuated to a specific

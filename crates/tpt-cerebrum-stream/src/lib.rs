@@ -13,7 +13,7 @@ extern crate alloc;
 use core::fmt;
 use core::marker::PhantomData;
 
-use heapless::{Vec, Deque, spsc::Queue};
+use heapless::{spsc::Queue, Deque, Vec};
 use postcard::{from_bytes, to_vec};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -98,12 +98,24 @@ impl Default for StreamConfig {
 }
 
 /// A single sample packet (zero-copy compatible)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, AsBytes, FromBytes, FromZeroes, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    AsBytes,
+    FromBytes,
+    FromZeroes,
+    Serialize,
+    Deserialize,
+)]
 #[repr(C, packed)]
 pub struct SamplePacket {
     pub timestamp_ns: u64,
     pub channel_id: u16,
-    pub sample: i32,  // Raw ADC value
+    pub sample: i32, // Raw ADC value
     pub flags: u16,
     pub checksum: u16,
 }
@@ -112,13 +124,7 @@ impl SamplePacket {
     pub const SIZE: usize = core::mem::size_of::<Self>();
 
     pub fn new(timestamp_ns: u64, channel_id: u16, sample: i32) -> Self {
-        let mut packet = Self {
-            timestamp_ns,
-            channel_id,
-            sample,
-            flags: 0,
-            checksum: 0,
-        };
+        let mut packet = Self { timestamp_ns, channel_id, sample, flags: 0, checksum: 0 };
         packet.checksum = packet.compute_checksum();
         packet
     }
@@ -126,7 +132,7 @@ impl SamplePacket {
     pub fn compute_checksum(&self) -> u16 {
         let bytes = self.as_bytes();
         let mut sum: u32 = 0;
-        for chunk in bytes[..bytes.len()-2].chunks_exact(2) {
+        for chunk in bytes[..bytes.len() - 2].chunks_exact(2) {
             sum += u16::from_le_bytes([chunk[0], chunk[1]]) as u32;
         }
         (sum & 0xFFFF) as u16
@@ -142,12 +148,12 @@ impl SamplePacket {
 pub struct SpikeEvent {
     pub timestamp_ns: u64,
     pub channel_id: u16,
-    pub unit_id: u8,           // Sorted unit identifier
-    pub amplitude: f32,        // Peak amplitude in µV
-    pub width_ms: f32,         // Spike width in ms
-    pub snr: f32,              // Signal-to-noise ratio
+    pub unit_id: u8,    // Sorted unit identifier
+    pub amplitude: f32, // Peak amplitude in µV
+    pub width_ms: f32,  // Spike width in ms
+    pub snr: f32,       // Signal-to-noise ratio
     #[serde(with = "serde_big_array::BigArray")]
-    pub waveform: [i16; 64],   // Aligned waveform snippet (32 pre, 32 post)
+    pub waveform: [i16; 64], // Aligned waveform snippet (32 pre, 32 post)
 }
 
 impl Default for SpikeEvent {
@@ -167,8 +173,8 @@ impl Default for SpikeEvent {
 /// Filter coefficients for FIR/IIR filters
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FilterCoefficients<const N: usize> {
-    pub b: Vec<f32, N>,  // Numerator coefficients
-    pub a: Vec<f32, N>,  // Denominator coefficients (a[0] = 1.0 for FIR)
+    pub b: Vec<f32, N>, // Numerator coefficients
+    pub a: Vec<f32, N>, // Denominator coefficients (a[0] = 1.0 for FIR)
     pub order: usize,
 }
 
@@ -197,11 +203,7 @@ pub struct FirFilter<const N: usize> {
 
 impl<const N: usize> FirFilter<N> {
     pub fn new(coeffs: FilterCoefficients<N>) -> Self {
-        Self {
-            coeffs,
-            state: [0.0f32; N],
-            index: 0,
-        }
+        Self { coeffs, state: [0.0f32; N], index: 0 }
     }
 
     pub fn process(&mut self, input: f32) -> f32 {
@@ -233,15 +235,12 @@ impl<const N: usize> FirFilter<N> {
 /// Zero-allocation IIR filter (biquad cascade)
 pub struct IirFilter<const N: usize> {
     coeffs: FilterCoefficients<N>,
-    state: alloc::vec::Vec<f32>,  // Two states per section
+    state: alloc::vec::Vec<f32>, // Two states per section
 }
 
 impl<const N: usize> IirFilter<N> {
     pub fn new(coeffs: FilterCoefficients<N>) -> Self {
-        Self {
-            coeffs,
-            state: alloc::vec![0.0f32; N * 2],
-        }
+        Self { coeffs, state: alloc::vec![0.0f32; N * 2] }
     }
 
     pub fn process(&mut self, input: f32) -> f32 {
@@ -297,7 +296,11 @@ pub mod filter_design {
     /// Butterworth bandpass, derived from the analog prototype
     /// `H(s) = (B·s) / (s² + B·s + ω₀²)` via the bilinear transform, where
     /// `ω₀ = 2π·√(f_low·f_high)` and `B = 2π·(f_high − f_low)`.
-    pub fn bandpass_biquad(low_freq: f32, high_freq: f32, sample_rate: f32) -> (f32, f32, f32, f32, f32) {
+    pub fn bandpass_biquad(
+        low_freq: f32,
+        high_freq: f32,
+        sample_rate: f32,
+    ) -> (f32, f32, f32, f32, f32) {
         let w0 = 2.0 * PI * (low_freq * high_freq).sqrt();
         let bw = 2.0 * PI * (high_freq - low_freq);
         let c = 2.0 * sample_rate; // bilinear pre-warping factor
@@ -315,13 +318,7 @@ pub mod filter_design {
         let n0 = b1 * c; // z⁰  coefficient of (1 − z⁻²)
         let n2 = -b1 * c; // z⁻² coefficient
 
-        (
-            n0 / d0,
-            0.0,
-            n2 / d0,
-            d1 / d0,
-            d2 / d0,
-        )
+        (n0 / d0, 0.0, n2 / d0, d1 / d0, d2 / d0)
     }
 
     /// Design a 2nd-order Butterworth bandpass filter (single biquad section).
@@ -377,7 +374,11 @@ pub mod filter_design {
     /// using the RBJ cookbook biquad with quality factor `q`.
     ///
     /// `N` must be at least 3.
-    pub fn notch_filter<const N: usize>(freq: f32, sample_rate: f32, q: f32) -> FilterCoefficients<N> {
+    pub fn notch_filter<const N: usize>(
+        freq: f32,
+        sample_rate: f32,
+        q: f32,
+    ) -> FilterCoefficients<N> {
         let theta = 2.0 * PI * freq / sample_rate;
         let cos_t = theta.cos();
         let alpha = theta.sin() / (2.0 * q.max(1e-3));
@@ -416,8 +417,7 @@ pub mod spike_sorting {
 
     impl ThresholdDetector {
         pub fn new(threshold: f32, refractory_period_ms: f32, sample_rate: f32) -> Self {
-            let refractory_period_samples =
-                (refractory_period_ms * sample_rate / 1000.0) as usize;
+            let refractory_period_samples = (refractory_period_ms * sample_rate / 1000.0) as usize;
             Self {
                 threshold,
                 refractory_period_samples,
@@ -459,7 +459,9 @@ pub mod spike_sorting {
         similarity_threshold: f32,
     }
 
-    impl<const N_TEMPLATES: usize, const TEMPLATE_LEN: usize> TemplateMatcher<N_TEMPLATES, TEMPLATE_LEN> {
+    impl<const N_TEMPLATES: usize, const TEMPLATE_LEN: usize>
+        TemplateMatcher<N_TEMPLATES, TEMPLATE_LEN>
+    {
         pub fn new(similarity_threshold: f32) -> Self {
             Self {
                 templates: [[0.0f32; TEMPLATE_LEN]; N_TEMPLATES],
@@ -478,7 +480,8 @@ pub mod spike_sorting {
             }
 
             self.templates[self.num_templates].copy_from_slice(template);
-            self.template_norms[self.num_templates] = template.iter().map(|x| x * x).sum::<f32>().sqrt();
+            self.template_norms[self.num_templates] =
+                template.iter().map(|x| x * x).sum::<f32>().sqrt();
             self.num_templates += 1;
             Ok(self.num_templates - 1)
         }
@@ -497,10 +500,8 @@ pub mod spike_sorting {
             let mut best_similarity = self.similarity_threshold;
 
             for i in 0..self.num_templates {
-                let dot_product: f32 = waveform.iter()
-                    .zip(self.templates[i].iter())
-                    .map(|(w, t)| w * t)
-                    .sum();
+                let dot_product: f32 =
+                    waveform.iter().zip(self.templates[i].iter()).map(|(w, t)| w * t).sum();
 
                 let similarity = dot_product / (waveform_norm * self.template_norms[i]);
                 if similarity > best_similarity {
@@ -542,7 +543,8 @@ pub mod spike_sorting {
             let mut best_dist = f32::INFINITY;
 
             for i in 0..self.num_clusters {
-                let dist: f32 = features.iter()
+                let dist: f32 = features
+                    .iter()
                     .zip(self.centroids[i].iter())
                     .map(|(f, c)| (f - c).powi(2))
                     .sum::<f32>()
@@ -557,7 +559,7 @@ pub mod spike_sorting {
             // Update centroid (online k-means)
             let count = self.cluster_counts[best_cluster] as f32;
             for j in 0..N_FEATURES {
-                self.centroids[best_cluster][j] = 
+                self.centroids[best_cluster][j] =
                     (self.centroids[best_cluster][j] * count + features[j]) / (count + 1.0);
             }
             self.cluster_counts[best_cluster] += 1;
@@ -585,12 +587,7 @@ pub struct RingBuffer<T, const N: usize> {
 
 impl<T: Copy + Default, const N: usize> RingBuffer<T, N> {
     pub fn new() -> Self {
-        Self {
-            buffer: [T::default(); N],
-            head: 0,
-            tail: 0,
-            full: false,
-        }
+        Self { buffer: [T::default(); N], head: 0, tail: 0, full: false }
     }
 
     pub fn push(&mut self, item: T) -> Result<(), StreamError> {
@@ -688,18 +685,20 @@ pub mod wire_protocol {
     }
 
     /// Wire frame header
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, AsBytes, FromBytes, FromZeroes, Serialize, Deserialize)]
+    #[derive(
+        Debug, Clone, Copy, PartialEq, Eq, AsBytes, FromBytes, FromZeroes, Serialize, Deserialize,
+    )]
     #[repr(C, packed)]
     pub struct FrameHeader {
-        pub magic: u32,           // 0x54504352 ("TPCR")
-        pub version: u8,          // Protocol version
-        pub message_type: u8,     // MessageType
+        pub magic: u32,       // 0x54504352 ("TPCR")
+        pub version: u8,      // Protocol version
+        pub message_type: u8, // MessageType
         pub flags: u8,
         pub reserved: u8,
-        pub payload_length: u32,  // Length of payload in bytes
-        pub sequence: u32,        // Sequence number
-        pub timestamp_ns: u64,    // Host timestamp
-        pub checksum: u32,        // CRC32 of header + payload
+        pub payload_length: u32, // Length of payload in bytes
+        pub sequence: u32,       // Sequence number
+        pub timestamp_ns: u64,   // Host timestamp
+        pub checksum: u32,       // CRC32 of header + payload
     }
 
     impl FrameHeader {
@@ -814,19 +813,20 @@ pub mod wire_protocol {
         payload: &P,
         sequence: u32,
     ) -> Result<heapless::Vec<u8, 4096>, StreamError> {
-        let payload_bytes: heapless::Vec<u8, 4096> = to_vec(payload).map_err(|_| StreamError::InvalidPacket)?;
+        let payload_bytes: heapless::Vec<u8, 4096> =
+            to_vec(payload).map_err(|_| StreamError::InvalidPacket)?;
         let mut frame = heapless::Vec::new();
-        
+
         let header = FrameHeader::new(message_type, payload_bytes.len() as u32, sequence);
         frame.extend_from_slice(header.as_bytes()).map_err(|_| StreamError::BufferOverflow)?;
         frame.extend_from_slice(&payload_bytes).map_err(|_| StreamError::BufferOverflow)?;
-        
+
         // Update checksum in header
         let checksum = header.compute_checksum(&payload_bytes);
         let mut header_with_checksum = header;
         header_with_checksum.checksum = checksum;
         frame[..FrameHeader::SIZE].copy_from_slice(header_with_checksum.as_bytes());
-        
+
         Ok(frame)
     }
 
@@ -838,15 +838,17 @@ pub mod wire_protocol {
             return Err(StreamError::InvalidPacket);
         }
 
-        let header = FrameHeader::read_from(&data[..FrameHeader::SIZE])
-            .ok_or(StreamError::InvalidPacket)?;
+        let header =
+            FrameHeader::read_from(&data[..FrameHeader::SIZE]).ok_or(StreamError::InvalidPacket)?;
 
         if !header.verify(&data[FrameHeader::SIZE..]) {
             return Err(StreamError::ChecksumMismatch);
         }
 
-        let payload = from_bytes(&data[FrameHeader::SIZE..FrameHeader::SIZE + header.payload_length as usize])
-            .map_err(|_| StreamError::InvalidPacket)?;
+        let payload = from_bytes(
+            &data[FrameHeader::SIZE..FrameHeader::SIZE + header.payload_length as usize],
+        )
+        .map_err(|_| StreamError::InvalidPacket)?;
 
         let message_type =
             MessageType::from_u8(header.message_type).ok_or(StreamError::InvalidPacket)?;
@@ -885,24 +887,36 @@ impl<const N_CHANNELS: usize, const BUFFER_SIZE: usize> StreamProcessor<N_CHANNE
         }
     }
 
-    pub fn configure_spike_detection(&mut self, channel_idx: usize, threshold: f32, refractory_ms: f32) {
+    pub fn configure_spike_detection(
+        &mut self,
+        channel_idx: usize,
+        threshold: f32,
+        refractory_ms: f32,
+    ) {
         if channel_idx < N_CHANNELS {
-            let sample_rate = self.config.channels.get(channel_idx)
+            let sample_rate = self
+                .config
+                .channels
+                .get(channel_idx)
                 .map(|c| c.sample_rate as f32)
                 .unwrap_or(30000.0);
-            self.spike_detectors[channel_idx] = Some(spike_sorting::ThresholdDetector::new(
-                threshold, refractory_ms, sample_rate
-            ));
+            self.spike_detectors[channel_idx] =
+                Some(spike_sorting::ThresholdDetector::new(threshold, refractory_ms, sample_rate));
         }
     }
 
-    pub fn process_sample(&mut self, channel_idx: usize, raw_sample: i32, timestamp_ns: u64) -> Result<(), StreamError> {
+    pub fn process_sample(
+        &mut self,
+        channel_idx: usize,
+        raw_sample: i32,
+        timestamp_ns: u64,
+    ) -> Result<(), StreamError> {
         if channel_idx >= N_CHANNELS {
             return Err(StreamError::InvalidPacket);
         }
 
-        let channel_config = self.config.channels.get(channel_idx)
-            .ok_or(StreamError::InvalidPacket)?;
+        let channel_config =
+            self.config.channels.get(channel_idx).ok_or(StreamError::InvalidPacket)?;
 
         if !channel_config.enabled {
             return Ok(());
@@ -954,7 +968,8 @@ impl<const N_CHANNELS: usize, const BUFFER_SIZE: usize> StreamProcessor<N_CHANNE
                 wire_protocol::MessageType::Data,
                 &packet,
                 self.sequence,
-            ).ok()?;
+            )
+            .ok()?;
             self.sequence += 1;
             Some(frame)
         } else {
@@ -992,33 +1007,42 @@ pub mod neuropixels {
     }
 
     /// Parse Neuropixels binary data
-    pub fn parse_neuropixels_frame(data: &[u8], config: &NeuropixelsConfig) -> Result<heapless::Vec<SamplePacket, 1024>, StreamError> {
+    pub fn parse_neuropixels_frame(
+        data: &[u8],
+        config: &NeuropixelsConfig,
+    ) -> Result<heapless::Vec<SamplePacket, 1024>, StreamError> {
         // Neuropixels frame structure varies by probe type
         // This is a simplified parser
         let bytes_per_sample = 2; // 16-bit samples
-        let samples_per_channel = data.len() / (config.channels_per_shank as usize * config.shank_count as usize * bytes_per_sample);
-        
+        let samples_per_channel = data.len()
+            / (config.channels_per_shank as usize * config.shank_count as usize * bytes_per_sample);
+
         let mut packets = Vec::new();
         let timestamp_base = 0u64; // Would come from sync signal
-        
+
         for sample_idx in 0..samples_per_channel {
             for shank in 0..config.shank_count {
                 for ch in 0..config.channels_per_shank {
-                    let byte_offset = (sample_idx * config.channels_per_shank as usize * config.shank_count as usize
+                    let byte_offset = (sample_idx
+                        * config.channels_per_shank as usize
+                        * config.shank_count as usize
                         + shank as usize * config.channels_per_shank as usize
-                        + ch as usize) * bytes_per_sample;
-                    
+                        + ch as usize)
+                        * bytes_per_sample;
+
                     if byte_offset + 1 < data.len() {
-                        let raw = i16::from_le_bytes([data[byte_offset], data[byte_offset + 1]]) as i32;
-                        let timestamp = timestamp_base + (sample_idx as u64 * 1_000_000_000 / config.sample_rate as u64);
+                        let raw =
+                            i16::from_le_bytes([data[byte_offset], data[byte_offset + 1]]) as i32;
+                        let timestamp = timestamp_base
+                            + (sample_idx as u64 * 1_000_000_000 / config.sample_rate as u64);
                         let channel_id = shank as u16 * config.channels_per_shank + ch;
-                        
+
                         packets.push(SamplePacket::new(timestamp, channel_id, raw));
                     }
                 }
             }
         }
-        
+
         Ok(packets)
     }
 }
@@ -1090,7 +1114,10 @@ pub mod buffered_transfer {
     }
 
     /// Encode a sample chunk frame (uses CRC32-verified [`wire_protocol`]).
-    pub fn encode_chunk(chunk: &SampleChunk, sequence: u32) -> Result<heapless::Vec<u8, 4096>, StreamError> {
+    pub fn encode_chunk(
+        chunk: &SampleChunk,
+        sequence: u32,
+    ) -> Result<heapless::Vec<u8, 4096>, StreamError> {
         wire_protocol::encode_frame(wire_protocol::MessageType::Chunk, chunk, sequence)
     }
 
@@ -1104,7 +1131,10 @@ pub mod buffered_transfer {
     }
 
     /// Encode a spike-batch frame.
-    pub fn encode_spike_batch(batch: &SpikeBatch, sequence: u32) -> Result<heapless::Vec<u8, 4096>, StreamError> {
+    pub fn encode_spike_batch(
+        batch: &SpikeBatch,
+        sequence: u32,
+    ) -> Result<heapless::Vec<u8, 4096>, StreamError> {
         wire_protocol::encode_frame(wire_protocol::MessageType::SpikeBatch, batch, sequence)
     }
 
@@ -1166,8 +1196,10 @@ pub mod buffered_transfer {
                 return Ok(None);
             }
 
-            let header = wire_protocol::FrameHeader::read_from(&self.buf[..wire_protocol::FrameHeader::SIZE])
-                .ok_or(StreamError::InvalidPacket)?;
+            let header = wire_protocol::FrameHeader::read_from(
+                &self.buf[..wire_protocol::FrameHeader::SIZE],
+            )
+            .ok_or(StreamError::InvalidPacket)?;
 
             if header.magic != wire_protocol::FrameHeader::MAGIC {
                 return Err(StreamError::InvalidPacket);
@@ -1214,17 +1246,17 @@ mod tests {
     #[test]
     fn test_ring_buffer() {
         let mut buffer: RingBuffer<u32, 16> = RingBuffer::new();
-        
+
         for i in 0..10 {
             buffer.push(i).unwrap();
         }
-        
+
         assert_eq!(buffer.len(), 10);
-        
+
         for i in 0..10 {
             assert_eq!(buffer.pop(), Some(i));
         }
-        
+
         assert!(buffer.is_empty());
     }
 
@@ -1236,14 +1268,14 @@ mod tests {
         coeffs.b[1] = 0.25;
         coeffs.b[2] = 0.25;
         coeffs.b[3] = 0.25;
-        
+
         let mut filter = FirFilter::new(coeffs);
-        
+
         // Step input
         for _ in 0..10 {
             filter.process(1.0);
         }
-        
+
         // Should converge to 1.0
         let output = filter.process(1.0);
         assert!((output - 1.0).abs() < 0.01);
@@ -1252,14 +1284,14 @@ mod tests {
     #[test]
     fn test_threshold_detector() {
         let mut detector = spike_sorting::ThresholdDetector::new(100.0, 1.0, 30000.0);
-        
+
         // Below threshold
         assert!(detector.process(50.0).is_none());
         assert!(detector.process(80.0).is_none());
-        
+
         // Above threshold
         assert_eq!(detector.process(150.0), Some(150.0));
-        
+
         // Refractory period
         assert!(detector.process(200.0).is_none());
     }
@@ -1267,10 +1299,10 @@ mod tests {
     #[test]
     fn test_template_matcher() {
         let mut matcher = spike_sorting::TemplateMatcher::<4, 32>::new(0.8);
-        
+
         let template = [1.0f32; 32];
         matcher.add_template(&template).unwrap();
-        
+
         let test_waveform = [1.0f32; 32];
         let result = matcher.match_spike(&test_waveform);
         assert!(result.is_some());
@@ -1280,9 +1312,11 @@ mod tests {
     #[test]
     fn test_wire_protocol_encode_decode() {
         let packet = SamplePacket::new(1000, 1, 500);
-        let frame = wire_protocol::encode_frame(wire_protocol::MessageType::Data, &packet, 1).unwrap();
-        
-        let (msg_type, decoded_packet, seq) = wire_protocol::decode_frame::<SamplePacket>(&frame).unwrap();
+        let frame =
+            wire_protocol::encode_frame(wire_protocol::MessageType::Data, &packet, 1).unwrap();
+
+        let (msg_type, decoded_packet, seq) =
+            wire_protocol::decode_frame::<SamplePacket>(&frame).unwrap();
 
         // Copy packed fields out before asserting: references to fields of a
         // `#[repr(C, packed)]` struct are unaligned (E0793).
@@ -1309,7 +1343,8 @@ mod tests {
                     offset: 0.0,
                     unit: ChannelUnit::Microvolts,
                     enabled: true,
-                }).unwrap();
+                })
+                .unwrap();
                 v
             },
             sync_channel: None,
@@ -1351,7 +1386,9 @@ mod tests {
         // A 2nd-order bandpass only gives ~-12 dB/octave skirts, so a single
         // biquad cannot meet a tight out-of-band rejection target; use a 2-section
         // cascade (4th order) for the steeper stopband the test asserts.
-        let design = |sections: usize| filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, fs, sections);
+        let design = |sections: usize| {
+            filter_design::butterworth_bandpass_cascade::<8>(20.0, 40.0, fs, sections)
+        };
         let coeffs = design(2);
         let mut filt = IirFilter::<8>::new(coeffs.clone());
         let center = steady_peak(&mut filt, 30.0, fs, 4000);
@@ -1447,7 +1484,8 @@ mod tests {
         combined.extend_from_slice(&f0).unwrap();
         combined.extend_from_slice(&f1).unwrap();
 
-        let mut parser: buffered_transfer::StreamParser<2048> = buffered_transfer::StreamParser::new();
+        let mut parser: buffered_transfer::StreamParser<2048> =
+            buffered_transfer::StreamParser::new();
 
         // Feed one byte at a time (worst-case fragmentation).
         let mut decoded = 0usize;
@@ -1474,7 +1512,8 @@ mod tests {
         header.checksum = header.compute_checksum(&[]);
         let mut corrupt = heapless::Vec::<u8, 4096>::new();
         corrupt.extend_from_slice(header.as_bytes()).unwrap();
-        let mut parser: buffered_transfer::StreamParser<2048> = buffered_transfer::StreamParser::new();
+        let mut parser: buffered_transfer::StreamParser<2048> =
+            buffered_transfer::StreamParser::new();
         parser.feed(&corrupt).unwrap();
         let res = parser.try_next::<buffered_transfer::SampleChunk>();
         assert!(matches!(res, Err(StreamError::InvalidPacket)));
@@ -1482,10 +1521,8 @@ mod tests {
 
     #[test]
     fn test_spike_batch_roundtrip() {
-        let mut batch = buffered_transfer::SpikeBatch {
-            stream_id: 2,
-            spikes: heapless::Vec::new(),
-        };
+        let mut batch =
+            buffered_transfer::SpikeBatch { stream_id: 2, spikes: heapless::Vec::new() };
         let mut ev = SpikeEvent {
             timestamp_ns: 42,
             channel_id: 3,

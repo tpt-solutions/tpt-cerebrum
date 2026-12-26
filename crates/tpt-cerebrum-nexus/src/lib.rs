@@ -12,15 +12,18 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use tpt_math_linalg_dense::DMatrix;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::process::Command;
+use tpt_math_linalg_dense::DMatrix;
 use tracing::{debug, info, warn};
 
-use tpt_cerebrum_connectome_store::{ConnectomeStore, ConnectomeBuilder, ConnectomeNode, ConnectomeEdge, NodeType, EdgeType, NodeAttributes, EdgeAttributes, GraphMetrics, Subgraph};
+use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
+use tpt_cerebrum_connectome_store::{
+    ConnectomeBuilder, ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeAttributes, EdgeType,
+    GraphMetrics, NodeAttributes, NodeType, Subgraph,
+};
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
-use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
 
 /// Arithmetic mean of a slice (the nalgebra `column(j).mean()` replacement).
 fn mean_of(values: &[f32]) -> f32 {
@@ -186,8 +189,8 @@ pub struct DynamicFunctionalConnectivity {
 /// peer-reviewed pipelines (tractography, fMRIPrep) *are* containerized — see
 /// [`container`].
 pub mod signal {
-    use tpt_math_linalg_dense::DMatrix;
     use std::f32::consts::PI;
+    use tpt_math_linalg_dense::DMatrix;
 
     /// Biquad section coefficients `(b0, b1, b2, a1, a2)` with `a0` normalized
     /// to 1.
@@ -213,13 +216,7 @@ pub mod signal {
             let d2 = c * c - bw * c + w0 * w0;
             let n0 = bw * c;
 
-            Self {
-                b0: n0 / d0,
-                b1: 0.0,
-                b2: -n0 / d0,
-                a1: d1 / d0,
-                a2: d2 / d0,
-            }
+            Self { b0: n0 / d0, b1: 0.0, b2: -n0 / d0, a1: d1 / d0, a2: d2 / d0 }
         }
 
         /// Apply the section in direct form II transposed.
@@ -330,11 +327,7 @@ pub mod signal {
             out[i][i] = 1.0;
             for j in (i + 1)..n_r {
                 let denom = (precision[(i, i)] * precision[(j, j)]).sqrt();
-                let value = if denom > 1e-12 {
-                    (-precision[(i, j)] / denom) as f32
-                } else {
-                    0.0
-                };
+                let value = if denom > 1e-12 { (-precision[(i, j)] / denom) as f32 } else { 0.0 };
                 out[i][j] = value.clamp(-1.0, 1.0);
                 out[j][i] = out[i][j];
             }
@@ -442,11 +435,8 @@ pub mod container {
                     argv
                 }
                 runtime => {
-                    let mut argv = vec![
-                        runtime.as_str().to_string(),
-                        "run".to_string(),
-                        "--rm".to_string(),
-                    ];
+                    let mut argv =
+                        vec![runtime.as_str().to_string(), "run".to_string(), "--rm".to_string()];
                     for mount in dedup_mounts(mounts) {
                         argv.push("-v".to_string());
                         argv.push(format!("{m}:{m}", m = mount));
@@ -597,12 +587,7 @@ pub mod container {
                 ),
                 PipelineStep::new(
                     "dwi2mask",
-                    vec![
-                        "dwi2mask".into(),
-                        p("dwi_unbiased.mif"),
-                        p("mask.mif"),
-                        "-force".into(),
-                    ],
+                    vec!["dwi2mask".into(), p("dwi_unbiased.mif"), p("mask.mif"), "-force".into()],
                 ),
                 PipelineStep::new(
                     "dwi2response",
@@ -800,10 +785,8 @@ pub mod container {
             let Ok(text) = tokio::fs::read_to_string(&path).await else {
                 continue;
             };
-            let lengths: Vec<f32> = text
-                .lines()
-                .filter_map(|l| l.trim().parse::<f32>().ok())
-                .collect();
+            let lengths: Vec<f32> =
+                text.lines().filter_map(|l| l.trim().parse::<f32>().ok()).collect();
             if lengths.is_empty() {
                 continue;
             }
@@ -827,10 +810,8 @@ pub mod container {
 
         // Derive laterality indices for bundles that have both hemispheres:
         // LI = (L − R) / (L + R) on streamline count.
-        let counts: HashMap<String, usize> = bundles
-            .iter()
-            .map(|b| (b.name.clone(), b.tract_count))
-            .collect();
+        let counts: HashMap<String, usize> =
+            bundles.iter().map(|b| (b.name.clone(), b.tract_count)).collect();
         for bundle in &mut bundles {
             let (base, is_left) = if let Some(base) = bundle.name.strip_suffix("_left") {
                 (base, true)
@@ -895,12 +876,7 @@ impl NexusModule {
         fc_config: FunctionalConnectivityConfig,
         container: container::ContainerConfig,
     ) -> Self {
-        Self {
-            core,
-            tractography_config,
-            fc_config,
-            container,
-        }
+        Self { core, tractography_config, fc_config, container }
     }
 
     /// Run the DTI/HARDI tractography pipeline by orchestrating MRtrix3 in a
@@ -920,15 +896,17 @@ impl NexusModule {
         output_dir: &Path,
     ) -> Result<TractographyResult> {
         // Verify capability
-        self.core.verify_and_audit(
-            token,
-            "dti_tractography",
-            "write",
-            None,
-            Some(subject_id),
-            Some(&format!("tractography:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "dti_tractography",
+                "write",
+                None,
+                Some(subject_id),
+                Some(&format!("tractography:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         if !self.container.dry_run && !dwi_path.exists() {
             return Err(NexusError::InvalidInput(format!(
@@ -940,11 +918,8 @@ impl NexusModule {
 
         tokio::fs::create_dir_all(output_dir).await?;
 
-        let plan = container::TractographyPlan::build(
-            dwi_path,
-            output_dir,
-            &self.tractography_config,
-        );
+        let plan =
+            container::TractographyPlan::build(dwi_path, output_dir, &self.tractography_config);
 
         info!(
             "Running MRtrix3 tractography for {}/{} ({} steps, runtime={}, dry_run={})",
@@ -982,19 +957,12 @@ impl NexusModule {
             container::parse_bundle_stats(output_dir).await.unwrap_or_default()
         };
 
-        let tract_count = matrix
-            .as_ref()
-            .map(|m| m.iter().flatten().sum::<f32>().round() as usize)
-            .unwrap_or(0);
-        let total_length_mm = bundles
-            .iter()
-            .map(|b| b.mean_length_mm * b.tract_count as f32)
-            .sum::<f32>();
-        let mean_length_mm = if tract_count > 0 {
-            total_length_mm / tract_count as f32
-        } else {
-            0.0
-        };
+        let tract_count =
+            matrix.as_ref().map(|m| m.iter().flatten().sum::<f32>().round() as usize).unwrap_or(0);
+        let total_length_mm =
+            bundles.iter().map(|b| b.mean_length_mm * b.tract_count as f32).sum::<f32>();
+        let mean_length_mm =
+            if tract_count > 0 { total_length_mm / tract_count as f32 } else { 0.0 };
 
         let result = TractographyResult {
             subject_id: subject_id.to_string(),
@@ -1011,8 +979,7 @@ impl NexusModule {
 
         // Store structural connectivity in the connectome store.
         if let Some(matrix) = matrix {
-            self.store_structural_connectivity(subject_id, session_id, &matrix)
-                .await?;
+            self.store_structural_connectivity(subject_id, session_id, &matrix).await?;
         }
 
         Ok(result)
@@ -1047,12 +1014,7 @@ impl NexusModule {
 
         // Normalize by the strongest connection so tract counts become a
         // comparable [0,1] structural weight across subjects.
-        let max_weight = matrix
-            .iter()
-            .flatten()
-            .copied()
-            .fold(0.0f32, f32::max)
-            .max(1.0);
+        let max_weight = matrix.iter().flatten().copied().fold(0.0f32, f32::max).max(1.0);
 
         let mut edges_written = 0usize;
         for (i, row) in matrix.iter().enumerate() {
@@ -1069,15 +1031,9 @@ impl NexusModule {
                     delay_ms: None,
                     ..Default::default()
                 };
-                attributes
-                    .custom
-                    .insert("streamline_count".to_string(), raw.to_string());
-                attributes
-                    .custom
-                    .insert("session_id".to_string(), session_id.to_string());
-                attributes
-                    .custom
-                    .insert("subject_id".to_string(), subject_id.to_string());
+                attributes.custom.insert("streamline_count".to_string(), raw.to_string());
+                attributes.custom.insert("session_id".to_string(), session_id.to_string());
+                attributes.custom.insert("subject_id".to_string(), subject_id.to_string());
 
                 store.add_edge(ConnectomeEdge {
                     source: node_ids[i].clone(),
@@ -1104,15 +1060,17 @@ impl NexusModule {
         fmri_data: &DMatrix<f32>, // [timepoints x regions]
         region_labels: &[String],
     ) -> Result<FunctionalConnectivityResult> {
-        self.core.verify_and_audit(
-            token,
-            "functional_mri",
-            "write",
-            None,
-            Some(subject_id),
-            Some(&format!("fc:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "functional_mri",
+                "write",
+                None,
+                Some(subject_id),
+                Some(&format!("fc:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let n_regions = fmri_data.ncols();
         let n_timepoints = fmri_data.nrows();
@@ -1213,7 +1171,8 @@ impl NexusModule {
 
             let mut start = 0usize;
             while start + window_size <= n_timepoints {
-                let window_data = DMatrix::from_fn(window_size, n_regions, |i, j| processed[(start + i, j)]);
+                let window_data =
+                    DMatrix::from_fn(window_size, n_regions, |i, j| processed[(start + i, j)]);
                 windows.push(signal::correlation_matrix(&window_data));
                 timestamps.push(start as f32 * tr);
                 start += step_size;
@@ -1296,15 +1255,17 @@ impl NexusModule {
         token: &CapabilityToken,
         subject_id: &str,
     ) -> Result<GraphMetrics> {
-        self.core.verify_and_audit(
-            token,
-            "connectome",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("graph_metrics:{}", subject_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "connectome",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("graph_metrics:{}", subject_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let metrics = self.core.get_graph_metrics(token, subject_id).await?;
         Ok(metrics)
@@ -1316,15 +1277,17 @@ impl NexusModule {
         token: &CapabilityToken,
         subject_id: &str,
     ) -> Result<GraphMetrics> {
-        self.core.verify_and_audit(
-            token,
-            "structural_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("structural_connectome:{}", subject_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "structural_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("structural_connectome:{}", subject_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let metrics = self.core.get_structural_connectome(token, subject_id).await?;
         Ok(metrics)
@@ -1337,15 +1300,17 @@ impl NexusModule {
         subject_id: &str,
         session_id: &str,
     ) -> Result<GraphMetrics> {
-        self.core.verify_and_audit(
-            token,
-            "functional_mri",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("functional_connectome:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.core
+            .verify_and_audit(
+                token,
+                "functional_mri",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("functional_connectome:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let metrics = self.core.get_functional_connectome(token, subject_id, session_id).await?;
         Ok(metrics)
@@ -1462,10 +1427,7 @@ mod tests {
         let without = container::TractographyPlan::build(
             Path::new("dwi.mif"),
             Path::new("out"),
-            &TractographyConfig {
-                bundle_segmentation: false,
-                ..Default::default()
-            },
+            &TractographyConfig { bundle_segmentation: false, ..Default::default() },
         );
         assert!(with.steps.len() > without.steps.len());
         assert!(!without.steps.iter().any(|s| s.name == "tckedit"));
@@ -1500,10 +1462,7 @@ mod tests {
             name: "tckgen",
             argv: vec!["tckgen".into(), "a".into(), "b".into()],
         };
-        assert_eq!(
-            cfg.command_line(&step, &[Path::new("/data")]),
-            vec!["tckgen", "a", "b"]
-        );
+        assert_eq!(cfg.command_line(&step, &[Path::new("/data")]), vec!["tckgen", "a", "b"]);
     }
 
     #[test]
@@ -1513,10 +1472,7 @@ mod tests {
             image: "mrtrix3.sif".to_string(),
             ..Default::default()
         };
-        let step = container::PipelineStep {
-            name: "tckgen",
-            argv: vec!["tckgen".into()],
-        };
+        let step = container::PipelineStep { name: "tckgen", argv: vec!["tckgen".into()] };
         let argv = cfg.command_line(&step, &[Path::new("/scratch"), Path::new("/scratch")]);
         assert_eq!(argv[0], "apptainer");
         assert_eq!(argv[1], "exec");
@@ -1579,15 +1535,11 @@ mod tests {
         let fs = 10.0f32; // TR = 0.1 s
         let n = 4096;
         let make = |freq: f32| -> Vec<f32> {
-            (0..n)
-                .map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / fs).sin())
-                .collect()
+            (0..n).map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / fs).sin()).collect()
         };
 
         let peak = |v: &[f32]| -> f32 {
-            v[n / 4..3 * n / 4]
-                .iter()
-                .fold(0.0f32, |acc, x| acc.max(x.abs()))
+            v[n / 4..3 * n / 4].iter().fold(0.0f32, |acc, x| acc.max(x.abs()))
         };
 
         let in_band = signal::filtfilt_bandpass(&make(0.05), 0.01, 0.1, fs);
@@ -1733,10 +1685,8 @@ fn regularized_incomplete_beta(x: f64, a: f64, b: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let front = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b)
-        + a * x.ln()
-        + b * (1.0 - x).ln())
-    .exp();
+    let front =
+        (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
     if x < (a + 1.0) / (a + b + 2.0) {
         front * beta_continued_fraction(x, a, b) / a
     } else {

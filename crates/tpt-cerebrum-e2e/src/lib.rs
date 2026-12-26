@@ -13,11 +13,11 @@
 //! Postgres) so they run in CI without external services.
 
 use chrono::Utc;
-use tpt_math_linalg_dense::DMatrix;
 use tempfile::tempdir;
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, ConnectomeStore};
 use tpt_cerebrum_pathos::diffusion;
 use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, TimeSeriesDb, TsdbConfig};
+use tpt_math_linalg_dense::DMatrix;
 
 /// Full-stack load test at target scale (Phase 4 remaining item).
 ///
@@ -111,9 +111,6 @@ async fn test_full_stack_load_target_scale() {
 
     let q_start = Utc::now() - chrono::Duration::seconds(10);
     let q_end = Utc::now() + chrono::Duration::seconds(10);
-    let result = tsdb
-        .query("subject_fs", "session_fs", &[], q_start, q_end, false)
-        .await
-        .unwrap();
+    let result = tsdb.query("subject_fs", "session_fs", &[], q_start, q_end, false).await.unwrap();
     assert_eq!(result.total_samples(), total_samples, "all ephys samples must round-trip");
 }

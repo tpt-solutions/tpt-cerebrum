@@ -3,17 +3,22 @@
 //! Run with `cargo test -p tpt-cerebrum-e2e`.
 
 use chrono::{Duration, Utc};
-use tpt_math_linalg_dense::DMatrix;
 use tempfile::tempdir;
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, EdgeType};
 use tpt_cerebrum_dicom::{parse_nifti, validate, ImageFormat, VolumeDataType};
 use tpt_cerebrum_stream::filter_design::butterworth_bandpass;
 use tpt_cerebrum_stream::{FilterCoefficients, FirFilter};
 use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, TimeSeriesDb, TsdbConfig};
+use tpt_math_linalg_dense::DMatrix;
 
 /// Build a minimal, valid little-endian NIfTI-1 file in memory (mirrors the
 /// `tpt-cerebrum-dicom` golden fixture) so the test needs no external dataset.
-fn write_synthetic_nifti(path: &std::path::Path, dims: [u16; 4], pixdim: [f32; 4], srow: [[f32; 4]; 3]) {
+fn write_synthetic_nifti(
+    path: &std::path::Path,
+    dims: [u16; 4],
+    pixdim: [f32; 4],
+    srow: [[f32; 4]; 3],
+) {
     let mut header = vec![0u8; 352];
     header[0..4].copy_from_slice(&348i32.to_le_bytes());
     let mut dim = [0u16; 8];
@@ -62,7 +67,8 @@ async fn e2e_ephys_stream_to_tsdb() {
     //    "edge-parsed" stage is genuinely exercised, not just stubbed.
     let coeffs: FilterCoefficients<8> = butterworth_bandpass::<8>(8.0, 45.0, 1000.0, 2);
     let mut fir = FirFilter::<8>::new(coeffs);
-    let raw: Vec<f32> = (0..200).map(|i| (i as f32 * 0.3).sin() + (i as f32 * 0.05).sin()).collect();
+    let raw: Vec<f32> =
+        (0..200).map(|i| (i as f32 * 0.3).sin() + (i as f32 * 0.05).sin()).collect();
     let mut filtered = vec![0.0f32; raw.len()];
     fir.process_block(&raw, &mut filtered);
     assert!(filtered.iter().any(|v| *v != 0.0), "FIR filter must produce output");
@@ -96,7 +102,8 @@ async fn e2e_ephys_stream_to_tsdb() {
         .query(&subject, &session, &["ch_0".to_string()], start, end, false)
         .await
         .expect("query must succeed");
-    let (stored_ts, stored_vals) = result.get_channel("ch_0").expect("channel data must be queryable");
+    let (stored_ts, stored_vals) =
+        result.get_channel("ch_0").expect("channel data must be queryable");
     assert_eq!(stored_ts.len(), 200);
     assert_eq!(stored_vals.len(), 200);
     for (a, b) in stored_vals.iter().zip(filtered.iter()) {
@@ -118,11 +125,7 @@ fn e2e_dti_to_connectome_metrics() {
         &path,
         [4, 4, 4, 0],
         [1.0, 2.0, 2.0, 2.0],
-        [
-            [2.0, 0.0, 0.0, -90.0],
-            [0.0, 2.0, 0.0, -126.0],
-            [0.0, 0.0, 2.0, -72.0],
-        ],
+        [[2.0, 0.0, 0.0, -90.0], [0.0, 2.0, 0.0, -126.0], [0.0, 0.0, 2.0, -72.0]],
     );
     let meta = parse_nifti(&path).expect("DTI volume must parse");
     assert_eq!(meta.format, ImageFormat::Nifti);

@@ -44,10 +44,10 @@ mod affine_serde {
 }
 
 use anyhow::{Context, Result};
-use tpt_math_linalg_fixed::Matrix4;
-use nifti::NiftiObject;
 use dicom::object::DicomAttribute;
+use nifti::NiftiObject;
 use serde::{Deserialize, Serialize};
+use tpt_math_linalg_fixed::Matrix4;
 
 /// Errors produced while parsing or ingesting imaging volumes.
 #[derive(Debug, thiserror::Error)]
@@ -87,10 +87,7 @@ impl ImageFormat {
     /// Detect the format from a file path's extension and (for ambiguous
     /// cases) leading magic bytes.
     pub fn detect(path: &Path) -> Result<ImageFormat> {
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase());
+        let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
 
         match ext.as_deref() {
             Some("nii") | Some("nii.gz") | Some("hdr") | Some("img") | Some("img.gz") => {
@@ -113,10 +110,7 @@ impl ImageFormat {
                         return Ok(ImageFormat::Mino);
                     }
                 }
-                Err(DicomError::UnsupportedFormat(
-                    path.display().to_string(),
-                )
-                .into())
+                Err(DicomError::UnsupportedFormat(path.display().to_string()).into())
             }
         }
     }
@@ -214,11 +208,7 @@ impl VolumeMetadata {
 /// those offsets by 2. This is the affine target that the affine-only
 /// normalization aligns against.
 pub fn mni152_template_affine(voxel_sizes_mm: [f32; 3]) -> Matrix4<f32> {
-    let min_vox = voxel_sizes_mm
-        .iter()
-        .copied()
-        .filter(|v| *v > 0.0)
-        .fold(f32::INFINITY, f32::min);
+    let min_vox = voxel_sizes_mm.iter().copied().filter(|v| *v > 0.0).fold(f32::INFINITY, f32::min);
     // The FSL MNI152 non-linear template has the same physical origin
     // (-90, -126, -72) mm regardless of resolution; only the voxel scale
     // changes (1 mm vs 2 mm).
@@ -264,11 +254,7 @@ pub fn parse_nifti(path: &Path) -> Result<VolumeMetadata> {
     let (affine, is_aligned) = affine_from_nifti_header(header);
 
     let description = if header.descrip.iter().any(|&b| b != 0) {
-        Some(
-            String::from_utf8_lossy(&header.descrip)
-                .trim_end_matches('\0')
-                .to_string(),
-        )
+        Some(String::from_utf8_lossy(&header.descrip).trim_end_matches('\0').to_string())
     } else {
         None
     };
@@ -318,12 +304,7 @@ fn affine_from_nifti_header(header: &nifti::NiftiHeader) -> (Matrix4<f32>, bool)
     }
 
     // Fallback: diagonal scaling (no rotation / translation known).
-    let affine = diag4([
-        header.pixdim[1],
-        header.pixdim[2],
-        header.pixdim[3],
-        1.0,
-    ]);
+    let affine = diag4([header.pixdim[1], header.pixdim[2], header.pixdim[3], 1.0]);
     (affine, false)
 }
 
@@ -357,24 +338,9 @@ fn affine_from_qform(header: &nifti::NiftiHeader) -> Matrix4<f32> {
     let dz = header.pixdim[3] as f64 * qfac;
 
     Matrix4::new([
-        [
-            (r11 * dx) as f32,
-            (r12 * dy) as f32,
-            (r13 * dz) as f32,
-            header.quatern_x,
-        ],
-        [
-            (r21 * dx) as f32,
-            (r22 * dy) as f32,
-            (r23 * dz) as f32,
-            header.quatern_y,
-        ],
-        [
-            (r31 * dx) as f32,
-            (r32 * dy) as f32,
-            (r33 * dz) as f32,
-            header.quatern_z,
-        ],
+        [(r11 * dx) as f32, (r12 * dy) as f32, (r13 * dz) as f32, header.quatern_x],
+        [(r21 * dx) as f32, (r22 * dy) as f32, (r23 * dz) as f32, header.quatern_y],
+        [(r31 * dx) as f32, (r32 * dy) as f32, (r33 * dz) as f32, header.quatern_z],
         [0.0, 0.0, 0.0, 1.0],
     ])
 }
@@ -386,8 +352,7 @@ fn affine_from_qform(header: &nifti::NiftiHeader) -> Matrix4<f32> {
 /// series assembler can build the volume. We read a curated, widely-present
 /// tag set and degrade gracefully when optional tags are absent.
 pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
-    let obj = dicom::object::open_file(path)
-        .map_err(|e| DicomError::DicomRead(e.to_string()))?;
+    let obj = dicom::object::open_file(path).map_err(|e| DicomError::DicomRead(e.to_string()))?;
 
     let rows = tag_usize(&obj, "Rows").unwrap_or(0);
     let cols = tag_usize(&obj, "Columns").unwrap_or(0);
@@ -408,14 +373,8 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
         _ => [1.0, 1.0, slice_thickness],
     };
 
-    let affine = affine_from_dicom(&obj, voxel_sizes_mm).unwrap_or_else(|| {
-        diag4([
-            voxel_sizes_mm[0],
-            voxel_sizes_mm[1],
-            voxel_sizes_mm[2],
-            1.0,
-        ])
-    });
+    let affine = affine_from_dicom(&obj, voxel_sizes_mm)
+        .unwrap_or_else(|| diag4([voxel_sizes_mm[0], voxel_sizes_mm[1], voxel_sizes_mm[2], 1.0]));
 
     let modality = tag_str(&obj, "Modality").unwrap_or_else(|| "unknown".to_string());
 
@@ -426,7 +385,16 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
 
     Ok(VolumeMetadata {
         format: ImageFormat::Dicom,
-        raw_dim: [dimensions.len() as u16, rows as u16, cols as u16, dimensions.get(2).copied().unwrap_or(1) as u16, 0, 0, 0, 0],
+        raw_dim: [
+            dimensions.len() as u16,
+            rows as u16,
+            cols as u16,
+            dimensions.get(2).copied().unwrap_or(1) as u16,
+            0,
+            0,
+            0,
+            0,
+        ],
         dimensions,
         voxel_sizes_mm,
         affine,
@@ -441,7 +409,10 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
 
 /// Build an affine from DICOM `ImagePositionPatient` (IPP, the origin) and
 /// `ImageOrientationPatient` (IOP, the direction cosines).
-fn affine_from_dicom(obj: &impl dicom::object::DicomObject, voxel_sizes_mm: [f32; 3]) -> Option<Matrix4<f32>> {
+fn affine_from_dicom(
+    obj: &impl dicom::object::DicomObject,
+    voxel_sizes_mm: [f32; 3],
+) -> Option<Matrix4<f32>> {
     let ipp = tag_vec3_f32(obj, "ImagePositionPatient")?;
     let iop = tag_vec6_f32(obj, "ImageOrientationPatient")?;
     if iop.iter().any(|v| !v.is_finite()) {
@@ -452,11 +423,7 @@ fn affine_from_dicom(obj: &impl dicom::object::DicomObject, voxel_sizes_mm: [f32
     // Row direction (x), column direction (y), slice direction (z) = x cross y.
     let r = [iop[0], iop[1], iop[2]];
     let c = [iop[3], iop[4], iop[5]];
-    let mut s = [
-        r[1] * c[2] - r[2] * c[1],
-        r[2] * c[0] - r[0] * c[2],
-        r[0] * c[1] - r[1] * c[0],
-    ];
+    let mut s = [r[1] * c[2] - r[2] * c[1], r[2] * c[0] - r[0] * c[2], r[0] * c[1] - r[1] * c[0]];
     let s_norm = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
     if s_norm < 1e-6 {
         return None;
@@ -483,10 +450,7 @@ pub enum IngestOutcome {
     Accepted(VolumeMetadata),
     /// Parsed (or partially parsed) but failed validation; the file should be
     /// moved to a quarantine area and never reach the store.
-    Quarantined {
-        reason: String,
-        metadata: Option<VolumeMetadata>,
-    },
+    Quarantined { reason: String, metadata: Option<VolumeMetadata> },
 }
 
 /// Sanity-check a parsed volume. Returns `Ok(())` if valid, or a descriptive
@@ -529,10 +493,7 @@ pub fn ingest(path: &Path, quarantine_dir: Option<&Path>) -> Result<IngestOutcom
             if let Some(qd) = quarantine_dir {
                 move_to_quarantine(path, qd, "parse_failure")?;
             }
-            return Ok(IngestOutcome::Quarantined {
-                reason: e.to_string(),
-                metadata: meta,
-            });
+            return Ok(IngestOutcome::Quarantined { reason: e.to_string(), metadata: meta });
         }
     };
 
@@ -542,10 +503,7 @@ pub fn ingest(path: &Path, quarantine_dir: Option<&Path>) -> Result<IngestOutcom
             if let Some(qd) = quarantine_dir {
                 move_to_quarantine(path, qd, "validation_failure")?;
             }
-            Ok(IngestOutcome::Quarantined {
-                reason,
-                metadata: Some(parsed),
-            })
+            Ok(IngestOutcome::Quarantined { reason, metadata: Some(parsed) })
         }
     }
 }
@@ -553,10 +511,8 @@ pub fn ingest(path: &Path, quarantine_dir: Option<&Path>) -> Result<IngestOutcom
 fn move_to_quarantine(src: &Path, quarantine_dir: &Path, reason_tag: &str) -> Result<()> {
     std::fs::create_dir_all(quarantine_dir)
         .with_context(|| format!("creating quarantine dir {}", quarantine_dir.display()))?;
-    let file_name = src
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "volume".into());
+    let file_name =
+        src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "volume".into());
     let dest = quarantine_dir.join(format!("{reason_tag}__{file_name}"));
     std::fs::copy(src, &dest)
         .with_context(|| format!("quarantining {} -> {}", src.display(), dest.display()))?;
@@ -568,7 +524,6 @@ fn move_to_quarantine(src: &Path, quarantine_dir: &Path, reason_tag: &str) -> Re
 // ---------------------------------------------------------------------------
 
 fn tag_str(obj: &impl dicom::object::DicomObject, name: &str) -> Option<String> {
-    
     obj.attr_by_name_opt(name)
         .ok()
         .flatten()
@@ -588,10 +543,12 @@ fn tag_usize(obj: &impl dicom::object::DicomObject, name: &str) -> Option<usize>
 }
 
 fn tag_vec3_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f32; 3]> {
-    
     let v = obj.attr_by_name_opt(name).ok().flatten()?;
     let s = v.to_str().ok()?;
-    let parts: Vec<f32> = s.split(|c: char| c.is_whitespace() || c == '\\').filter_map(|p: &str| p.parse::<f32>().ok()).collect();
+    let parts: Vec<f32> = s
+        .split(|c: char| c.is_whitespace() || c == '\\')
+        .filter_map(|p: &str| p.parse::<f32>().ok())
+        .collect();
     if parts.len() == 3 {
         Some([parts[0], parts[1], parts[2]])
     } else {
@@ -600,10 +557,12 @@ fn tag_vec3_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f3
 }
 
 fn tag_vec6_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f32; 6]> {
-    
     let v = obj.attr_by_name_opt(name).ok().flatten()?;
     let s = v.to_str().ok()?;
-    let parts: Vec<f32> = s.split(|c: char| c.is_whitespace() || c == '\\').filter_map(|p: &str| p.parse::<f32>().ok()).collect();
+    let parts: Vec<f32> = s
+        .split(|c: char| c.is_whitespace() || c == '\\')
+        .filter_map(|p: &str| p.parse::<f32>().ok())
+        .collect();
     if parts.len() == 6 {
         Some([parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]])
     } else {
@@ -678,11 +637,7 @@ mod tests {
             &path,
             [4, 4, 4, 0],
             [1.0, 2.0, 2.0, 2.0],
-            [
-                [2.0, 0.0, 0.0, -90.0],
-                [0.0, 2.0, 0.0, -126.0],
-                [0.0, 0.0, 2.0, -72.0],
-            ],
+            [[2.0, 0.0, 0.0, -90.0], [0.0, 2.0, 0.0, -126.0], [0.0, 0.0, 2.0, -72.0]],
         );
 
         let meta = parse_nifti(&path).expect("parse should succeed");

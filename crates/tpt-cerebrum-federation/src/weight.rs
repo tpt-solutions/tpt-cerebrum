@@ -104,10 +104,7 @@ pub enum WeightExchangeError {
     #[error("signature verification failed")]
     SignatureMismatch,
     #[error("scope not authorized: envelope {envelope:?} vs expected {expected:?}")]
-    ScopeNotAuthorized {
-        envelope: WeightScope,
-        expected: WeightScope,
-    },
+    ScopeNotAuthorized { envelope: WeightScope, expected: WeightScope },
     #[error("decryption failed: {0}")]
     Decryption(String),
 }
@@ -198,9 +195,7 @@ pub fn open_weights(
     sig_msg.extend_from_slice(&envelope.scope.canonical());
     let sig = ed25519_dalek::Signature::from_slice(&envelope.signature)
         .map_err(|_| WeightExchangeError::SignatureMismatch)?;
-    verifying_key
-        .verify(&sig_msg, &sig)
-        .map_err(|_| WeightExchangeError::SignatureMismatch)?;
+    verifying_key.verify(&sig_msg, &sig).map_err(|_| WeightExchangeError::SignatureMismatch)?;
 
     // Verify MAC (confidentiality/integrity of ciphertext).
     let mac = compute_mac(key.inner(), &envelope.nonce, &envelope.ciphertext);
@@ -269,11 +264,8 @@ mod tests {
         let other = FederatedKey::generate();
         let signing = SigningKey::from_bytes(&rand::random());
         let verifying = signing.verifying_key();
-        let scope = WeightScope {
-            resource_class: "simulation_output".into(),
-            cohort: None,
-            dataset: None,
-        };
+        let scope =
+            WeightScope { resource_class: "simulation_output".into(), cohort: None, dataset: None };
         let env = seal_weights(&key, &scope, &[1.0, 2.0], "m", 1, "s", &signing).unwrap();
         assert!(matches!(
             open_weights(&env, &other, &verifying, &scope),
@@ -286,11 +278,8 @@ mod tests {
         let key = FederatedKey::generate();
         let signing = SigningKey::from_bytes(&rand::random());
         let verifying = signing.verifying_key();
-        let scope = WeightScope {
-            resource_class: "simulation_output".into(),
-            cohort: None,
-            dataset: None,
-        };
+        let scope =
+            WeightScope { resource_class: "simulation_output".into(), cohort: None, dataset: None };
         let mut env = seal_weights(&key, &scope, &[1.0, 2.0, 3.0], "m", 1, "s", &signing).unwrap();
         env.ciphertext[0] ^= 0xFF;
         assert!(matches!(

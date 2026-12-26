@@ -23,8 +23,8 @@ use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
-use tokio::net::TcpStream;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 use tpt_cerebrum_tls::TlsConnector;
 use tracing::debug;
 
@@ -65,13 +65,19 @@ pub struct S3Client {
 impl S3Client {
     /// Create a client for `endpoint` (for example `https://s3.eu-west-2.amazonaws.com` or
     /// `http://localhost:9000`).
-    pub fn new(endpoint: &str, region: &str, access_key: &str, secret_key: &str) -> Result<Self, S3Error> {
+    pub fn new(
+        endpoint: &str,
+        region: &str,
+        access_key: &str,
+        secret_key: &str,
+    ) -> Result<Self, S3Error> {
         let invalid = |reason: &str| S3Error::InvalidEndpoint {
             endpoint: endpoint.to_string(),
             reason: reason.to_string(),
         };
 
-        let uri: Uri = endpoint.parse().map_err(|e: http::uri::InvalidUri| invalid(&e.to_string()))?;
+        let uri: Uri =
+            endpoint.parse().map_err(|e: http::uri::InvalidUri| invalid(&e.to_string()))?;
         let https = match uri.scheme_str() {
             Some("https") => true,
             Some("http") => false,
@@ -227,7 +233,9 @@ fn encode_segment(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for b in segment.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -271,7 +279,13 @@ mod tests {
             "bb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63"
         );
         assert_eq!(
-            sign("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "20150830", "us-east-1", "service", &sts),
+            sign(
+                "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+                "20150830",
+                "us-east-1",
+                "service",
+                &sts
+            ),
             "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
         );
     }
@@ -424,10 +438,8 @@ mod tests {
             "not-a-real-secret",
         )
         .unwrap();
-        let err = client
-            .get_object("tpt-cerebrum-nonexistent-bucket-probe", "probe")
-            .await
-            .unwrap_err();
+        let err =
+            client.get_object("tpt-cerebrum-nonexistent-bucket-probe", "probe").await.unwrap_err();
         assert!(matches!(err, S3Error::Status { .. }), "expected HTTP status, got {err:?}");
     }
 }

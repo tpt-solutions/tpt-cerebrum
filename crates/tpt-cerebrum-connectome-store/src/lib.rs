@@ -17,7 +17,6 @@ use anyhow::{Context, Result};
 use blake3::Hasher as Blake3Hasher;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use tpt_math_linalg_dense::DMatrix;
 use parking_lot::RwLock;
 use petgraph::graph::{NodeIndex, UnGraph};
 use petgraph::visit::{EdgeRef, IntoNodeIdentifiers, NodeIndexable};
@@ -26,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use sprs::{CsMat, CsVec, TriMat};
 use thiserror::Error;
+use tpt_math_linalg_dense::DMatrix;
 use uuid::Uuid;
 
 /// Errors for connectome store operations
@@ -50,13 +50,13 @@ pub enum ConnectomeError {
 /// Node types in the multi-scale connectome graph
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NodeType {
-    Region,       // Macro: Desikan-Killiany, Schaefer atlas regions
-    Column,       // Meso: Cortical columns
-    Nucleus,      // Meso: Subcortical nuclei
-    Cell,         // Micro: Generic individual cells (used for spatial spots / pseudo-cells)
-    Neuron,       // Micro: Individual neurons
-    GlialCell,    // Micro: Astrocytes, oligodendrocytes, microglia, etc.
-    Gene,         // Micro: Gene expression nodes
+    Region,    // Macro: Desikan-Killiany, Schaefer atlas regions
+    Column,    // Meso: Cortical columns
+    Nucleus,   // Meso: Subcortical nuclei
+    Cell,      // Micro: Generic individual cells (used for spatial spots / pseudo-cells)
+    Neuron,    // Micro: Individual neurons
+    GlialCell, // Micro: Astrocytes, oligodendrocytes, microglia, etc.
+    Gene,      // Micro: Gene expression nodes
 }
 
 impl fmt::Display for NodeType {
@@ -76,12 +76,12 @@ impl fmt::Display for NodeType {
 /// Edge types in the connectome graph
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EdgeType {
-    StructuralTract,      // DTI-derived white matter tracts
+    StructuralTract,        // DTI-derived white matter tracts
     FunctionalConnectivity, // fMRI-derived functional connectivity
-    Synapse,              // Micro-scale synaptic connections
-    Microcircuit,         // Meso-scale local circuits
-    IntraRegional,        // Meso-scale intra-regional projections
-    GeneRegulation,       // Gene regulatory edges
+    Synapse,                // Micro-scale synaptic connections
+    Microcircuit,           // Meso-scale local circuits
+    IntraRegional,          // Meso-scale intra-regional projections
+    GeneRegulation,         // Gene regulatory edges
 }
 
 impl fmt::Display for EdgeType {
@@ -100,12 +100,12 @@ impl fmt::Display for EdgeType {
 /// Node attributes - flexible key-value store
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeAttributes {
-    pub atlas: Option<String>,           // e.g., "desikan-killiany", "schaefer-400"
-    pub hemisphere: Option<String>,      // "left", "right"
+    pub atlas: Option<String>,      // e.g., "desikan-killiany", "schaefer-400"
+    pub hemisphere: Option<String>, // "left", "right"
     pub coordinates_mni: Option<[f32; 3]>, // MNI152 coordinates
     pub volume_mm3: Option<f32>,
-    pub cell_type: Option<String>,       // For cell nodes
-    pub gene_symbol: Option<String>,     // For gene nodes
+    pub cell_type: Option<String>,        // For cell nodes
+    pub gene_symbol: Option<String>,      // For gene nodes
     pub neurotransmitter: Option<String>, // For cell/synapse nodes
     pub custom: AHashMap<String, String>, // Extensible
 }
@@ -128,13 +128,13 @@ impl Default for NodeAttributes {
 /// Edge attributes - weighted, typed connections
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EdgeAttributes {
-    pub weight: f32,                     // Connection strength
-    pub myelin_integrity: Option<f32>,   // For structural tracts
-    pub delay_ms: Option<f32>,           // Conduction delay
+    pub weight: f32,                      // Connection strength
+    pub myelin_integrity: Option<f32>,    // For structural tracts
+    pub delay_ms: Option<f32>,            // Conduction delay
     pub neurotransmitter: Option<String>, // For synapses
-    pub receptor_density: Option<f32>,   // For synapses
-    pub plasticity_state: Option<f32>,   // For synapses
-    pub p_value: Option<f32>,            // Statistical significance
+    pub receptor_density: Option<f32>,    // For synapses
+    pub plasticity_state: Option<f32>,    // For synapses
+    pub p_value: Option<f32>,             // Statistical significance
     pub custom: AHashMap<String, String>, // Extensible
 }
 
@@ -156,9 +156,9 @@ impl Default for EdgeAttributes {
 /// A node in the connectome graph
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectomeNode {
-    pub id: String,                      // Unique identifier
+    pub id: String, // Unique identifier
     pub node_type: NodeType,
-    pub label: String,                   // Human-readable label
+    pub label: String, // Human-readable label
     pub attributes: NodeAttributes,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -185,11 +185,7 @@ struct NodeIndexMap {
 
 impl NodeIndexMap {
     fn new() -> Self {
-        Self {
-            id_to_idx: AHashMap::new(),
-            idx_to_id: Vec::new(),
-            type_index: AHashMap::new(),
-        }
+        Self { id_to_idx: AHashMap::new(), idx_to_id: Vec::new(), type_index: AHashMap::new() }
     }
 
     fn get_or_insert(&mut self, id: &str, node_type: NodeType) -> usize {
@@ -281,7 +277,9 @@ impl ConnectomeStore {
         let mut index_map = self.index_map.write();
 
         if nodes.contains_key(&node.id) {
-            return Err(ConnectomeError::NodeNotFound(format!("Node already exists: {}", node.id)).into());
+            return Err(
+                ConnectomeError::NodeNotFound(format!("Node already exists: {}", node.id)).into()
+            );
         }
 
         let idx = index_map.get_or_insert(&node.id, node.node_type);
@@ -342,8 +340,12 @@ impl ConnectomeStore {
         let mut adjacency = self.adjacency.write();
         let index_map = self.index_map.read();
 
-        let source_idx = index_map.get(&edge.source).ok_or_else(|| ConnectomeError::NodeNotFound(edge.source.clone()))?;
-        let target_idx = index_map.get(&edge.target).ok_or_else(|| ConnectomeError::NodeNotFound(edge.target.clone()))?;
+        let source_idx = index_map
+            .get(&edge.source)
+            .ok_or_else(|| ConnectomeError::NodeNotFound(edge.source.clone()))?;
+        let target_idx = index_map
+            .get(&edge.target)
+            .ok_or_else(|| ConnectomeError::NodeNotFound(edge.target.clone()))?;
 
         let edge_idx = edges.len();
         edges.push(edge.clone());
@@ -387,12 +389,7 @@ impl ConnectomeStore {
     }
 
     /// Add a glial cell node in the micro-scale connectome (astrocyte, oligodendrocyte, microglia...).
-    pub fn add_glial_node(
-        &self,
-        id: &str,
-        mni: [f32; 3],
-        glial_class: &str,
-    ) -> Result<()> {
+    pub fn add_glial_node(&self, id: &str, mni: [f32; 3], glial_class: &str) -> Result<()> {
         let node = ConnectomeNode {
             id: id.to_string(),
             node_type: NodeType::GlialCell,
@@ -462,19 +459,27 @@ impl ConnectomeStore {
         let edges = self.edges.read();
         let adjacency = self.adjacency.read();
 
-        adjacency.by_type.get(&edge_type)
+        adjacency
+            .by_type
+            .get(&edge_type)
             .map(|indices| indices.iter().filter_map(|&i| edges.get(i).cloned()).collect())
             .unwrap_or_default()
     }
 
     /// Get outgoing neighbors of a node
-    pub fn get_neighbors(&self, node_id: &str, edge_type: Option<EdgeType>) -> Result<Vec<(ConnectomeNode, ConnectomeEdge)>> {
+    pub fn get_neighbors(
+        &self,
+        node_id: &str,
+        edge_type: Option<EdgeType>,
+    ) -> Result<Vec<(ConnectomeNode, ConnectomeEdge)>> {
         let nodes = self.nodes.read();
         let edges = self.edges.read();
         let adjacency = self.adjacency.read();
         let index_map = self.index_map.read();
 
-        let idx = index_map.get(node_id).ok_or_else(|| ConnectomeError::NodeNotFound(node_id.to_string()))?;
+        let idx = index_map
+            .get(node_id)
+            .ok_or_else(|| ConnectomeError::NodeNotFound(node_id.to_string()))?;
 
         let mut results = Vec::new();
         if let Some(outgoing) = adjacency.outgoing.get(&idx) {
@@ -496,13 +501,19 @@ impl ConnectomeStore {
     }
 
     /// Get incoming neighbors of a node
-    pub fn get_incoming(&self, node_id: &str, edge_type: Option<EdgeType>) -> Result<Vec<(ConnectomeNode, ConnectomeEdge)>> {
+    pub fn get_incoming(
+        &self,
+        node_id: &str,
+        edge_type: Option<EdgeType>,
+    ) -> Result<Vec<(ConnectomeNode, ConnectomeEdge)>> {
         let nodes = self.nodes.read();
         let edges = self.edges.read();
         let adjacency = self.adjacency.read();
         let index_map = self.index_map.read();
 
-        let idx = index_map.get(node_id).ok_or_else(|| ConnectomeError::NodeNotFound(node_id.to_string()))?;
+        let idx = index_map
+            .get(node_id)
+            .ok_or_else(|| ConnectomeError::NodeNotFound(node_id.to_string()))?;
 
         let mut results = Vec::new();
         if let Some(incoming) = adjacency.incoming.get(&idx) {
@@ -524,7 +535,12 @@ impl ConnectomeStore {
     }
 
     /// K-hop neighborhood
-    pub fn k_hop_neighborhood(&self, node_id: &str, k: usize, edge_type: Option<EdgeType>) -> Result<Vec<ConnectomeNode>> {
+    pub fn k_hop_neighborhood(
+        &self,
+        node_id: &str,
+        k: usize,
+        edge_type: Option<EdgeType>,
+    ) -> Result<Vec<ConnectomeNode>> {
         let mut visited = HashSet::new();
         let mut current_level = vec![node_id.to_string()];
         visited.insert(node_id.to_string());
@@ -571,20 +587,24 @@ impl ConnectomeStore {
             }
         }
 
-        Ok(Subgraph {
-            nodes: subgraph_nodes,
-            edges: subgraph_edges,
-        })
+        Ok(Subgraph { nodes: subgraph_nodes, edges: subgraph_edges })
     }
 
     /// Rebuild adjacency index from edges
-    fn rebuild_adjacency(&self, edges: &[ConnectomeEdge], index_map: &NodeIndexMap, adjacency: &mut AdjacencyIndex) {
+    fn rebuild_adjacency(
+        &self,
+        edges: &[ConnectomeEdge],
+        index_map: &NodeIndexMap,
+        adjacency: &mut AdjacencyIndex,
+    ) {
         adjacency.outgoing.clear();
         adjacency.incoming.clear();
         adjacency.by_type.clear();
 
         for (edge_idx, edge) in edges.iter().enumerate() {
-            if let (Some(source_idx), Some(target_idx)) = (index_map.get(&edge.source), index_map.get(&edge.target)) {
+            if let (Some(source_idx), Some(target_idx)) =
+                (index_map.get(&edge.source), index_map.get(&edge.target))
+            {
                 adjacency.outgoing.entry(source_idx).or_default().push((target_idx, edge_idx));
                 adjacency.incoming.entry(target_idx).or_default().push((source_idx, edge_idx));
                 adjacency.by_type.entry(edge.edge_type).or_default().push(edge_idx);
@@ -608,7 +628,9 @@ impl ConnectomeStore {
         let mut tri = TriMat::new((n, n));
         for edge in edges.iter() {
             if edge.edge_type == EdgeType::StructuralTract {
-                if let (Some(s), Some(t)) = (index_map.get(&edge.source), index_map.get(&edge.target)) {
+                if let (Some(s), Some(t)) =
+                    (index_map.get(&edge.source), index_map.get(&edge.target))
+                {
                     tri.add_triplet(s, t, edge.attributes.weight);
                 }
             }
@@ -636,7 +658,9 @@ impl ConnectomeStore {
         let mut tri = TriMat::new((n, n));
         for edge in edges.iter() {
             if edge.edge_type == EdgeType::FunctionalConnectivity {
-                if let (Some(s), Some(t)) = (index_map.get(&edge.source), index_map.get(&edge.target)) {
+                if let (Some(s), Some(t)) =
+                    (index_map.get(&edge.source), index_map.get(&edge.target))
+                {
                     tri.add_triplet(s, t, edge.attributes.weight);
                 }
             }
@@ -691,7 +715,9 @@ impl ConnectomeStore {
 
         for edge in edges.iter() {
             if edge.edge_type == edge_type {
-                if let (Some(&s), Some(&t)) = (node_indices.get(&edge.source), node_indices.get(&edge.target)) {
+                if let (Some(&s), Some(&t)) =
+                    (node_indices.get(&edge.source), node_indices.get(&edge.target))
+                {
                     graph.add_edge(s, t, edge.attributes.weight);
                 }
             }
@@ -722,8 +748,11 @@ impl ConnectomeStore {
 
         let node_indices: Vec<_> = graph.node_indices().collect();
         for i in 0..sample_size {
-            for j in (i+1)..sample_size {
-                let dist_map = petgraph::algo::dijkstra(graph, node_indices[i], Some(node_indices[j]), |e| *e.weight());
+            for j in (i + 1)..sample_size {
+                let dist_map =
+                    petgraph::algo::dijkstra(graph, node_indices[i], Some(node_indices[j]), |e| {
+                        *e.weight()
+                    });
                 if let Some(&dist) = dist_map.get(&node_indices[j]) {
                     total_path_length += dist;
                     path_count += 1;
@@ -731,7 +760,8 @@ impl ConnectomeStore {
             }
         }
 
-        let avg_path_length = if path_count > 0 { total_path_length / path_count as f32 } else { 0.0 };
+        let avg_path_length =
+            if path_count > 0 { total_path_length / path_count as f32 } else { 0.0 };
 
         // Compute clustering coefficient
         let mut total_clustering = 0.0;
@@ -743,7 +773,7 @@ impl ConnectomeStore {
             }
             let mut triangles = 0;
             for i in 0..k {
-                for j in (i+1)..k {
+                for j in (i + 1)..k {
                     if graph.contains_edge(neighbors[i], neighbors[j]) {
                         triangles += 1;
                     }
@@ -862,7 +892,8 @@ impl ConnectomeStore {
                 if adj[i].is_empty() {
                     continue;
                 }
-                let mut counts: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+                let mut counts: std::collections::HashMap<usize, usize> =
+                    std::collections::HashMap::new();
                 for &nb in &adj[i] {
                     *counts.entry(labels[nb]).or_insert(0) += 1;
                 }
@@ -929,7 +960,8 @@ impl ConnectomeStore {
         let nodes = self.nodes.read();
         let index_map = self.index_map.read();
 
-        index_map.nodes_of_type(node_type)
+        index_map
+            .nodes_of_type(node_type)
             .iter()
             .filter_map(|&idx| index_map.get_id(idx))
             .filter_map(|id| nodes.get(id).cloned())
@@ -1009,12 +1041,15 @@ impl ConnectomeStore {
     pub fn record_simulation_scope(&self, run_id: &str, node_ids: &[String]) -> Result<()> {
         if node_ids.is_empty() {
             let mut scopes = self.simulation_scopes.write();
-            scopes.insert(run_id.to_string(), SimulationScope {
-                run_id: run_id.to_string(),
-                node_ids: Vec::new(),
-                edge_ids: Vec::new(),
-                recorded_at: Utc::now(),
-            });
+            scopes.insert(
+                run_id.to_string(),
+                SimulationScope {
+                    run_id: run_id.to_string(),
+                    node_ids: Vec::new(),
+                    edge_ids: Vec::new(),
+                    recorded_at: Utc::now(),
+                },
+            );
             return Ok(());
         }
 
@@ -1035,12 +1070,15 @@ impl ConnectomeStore {
         }
 
         let mut scopes = self.simulation_scopes.write();
-        scopes.insert(run_id.to_string(), SimulationScope {
-            run_id: run_id.to_string(),
-            node_ids: node_ids.to_vec(),
-            edge_ids,
-            recorded_at: Utc::now(),
-        });
+        scopes.insert(
+            run_id.to_string(),
+            SimulationScope {
+                run_id: run_id.to_string(),
+                node_ids: node_ids.to_vec(),
+                edge_ids,
+                recorded_at: Utc::now(),
+            },
+        );
         Ok(())
     }
 
@@ -1056,7 +1094,8 @@ impl ConnectomeStore {
     pub fn simulation_scopes_for_node(&self, node_id: &str) -> Vec<String> {
         let scopes = self.simulation_scopes.read();
         let target = node_id.to_string();
-        scopes.values()
+        scopes
+            .values()
             .filter(|s| {
                 s.node_ids.iter().any(|n| n == &target)
                     || s.edge_ids.iter().any(|e| {
@@ -1149,9 +1188,7 @@ pub struct ConnectomeBuilder {
 
 impl ConnectomeBuilder {
     pub fn new() -> Self {
-        Self {
-            store: ConnectomeStore::new(),
-        }
+        Self { store: ConnectomeStore::new() }
     }
 
     /// Add Desikan-Killiany atlas regions
@@ -1282,7 +1319,11 @@ impl ConnectomeBuilder {
     }
 
     /// Add structural connectivity from a matrix
-    pub fn add_structural_connectivity(&mut self, matrix: &DMatrix<f32>, node_ids: &[String]) -> Result<&mut Self> {
+    pub fn add_structural_connectivity(
+        &mut self,
+        matrix: &DMatrix<f32>,
+        node_ids: &[String],
+    ) -> Result<&mut Self> {
         let n = matrix.nrows();
         assert_eq!(matrix.ncols(), n);
         assert_eq!(node_ids.len(), n);
@@ -1290,7 +1331,8 @@ impl ConnectomeBuilder {
         for i in 0..n {
             for j in 0..n {
                 let weight = matrix[(i, j)];
-                if weight > 0.001 { // Threshold
+                if weight > 0.001 {
+                    // Threshold
                     let edge = ConnectomeEdge {
                         source: node_ids[i].clone(),
                         target: node_ids[j].clone(),
@@ -1316,7 +1358,11 @@ impl ConnectomeBuilder {
     }
 
     /// Add functional connectivity from a matrix
-    pub fn add_functional_connectivity(&mut self, matrix: &DMatrix<f32>, node_ids: &[String]) -> Result<&mut Self> {
+    pub fn add_functional_connectivity(
+        &mut self,
+        matrix: &DMatrix<f32>,
+        node_ids: &[String],
+    ) -> Result<&mut Self> {
         let n = matrix.nrows();
         assert_eq!(matrix.ncols(), n);
         assert_eq!(node_ids.len(), n);
@@ -1324,7 +1370,8 @@ impl ConnectomeBuilder {
         for i in 0..n {
             for j in 0..n {
                 let weight = matrix[(i, j)];
-                if weight.abs() > 0.1 { // Threshold
+                if weight.abs() > 0.1 {
+                    // Threshold
                     let edge = ConnectomeEdge {
                         source: node_ids[i].clone(),
                         target: node_ids[j].clone(),
@@ -1355,11 +1402,7 @@ impl ConnectomeBuilder {
     /// `add_structural_connectivity` / `add_functional_connectivity` after
     /// populating atlas regions.
     pub fn region_node_ids(&self) -> Vec<String> {
-        self.store
-            .get_nodes_by_type(NodeType::Region)
-            .iter()
-            .map(|n| n.id.clone())
-            .collect()
+        self.store.get_nodes_by_type(NodeType::Region).iter().map(|n| n.id.clone()).collect()
     }
 
     pub fn build(self) -> ConnectomeStore {
@@ -1434,8 +1477,14 @@ mod tests {
         assert_eq!(regions.len(), 68);
 
         // Check hemispheres
-        let left: Vec<_> = regions.iter().filter(|n| n.attributes.hemisphere == Some("left".to_string())).collect();
-        let right: Vec<_> = regions.iter().filter(|n| n.attributes.hemisphere == Some("right".to_string())).collect();
+        let left: Vec<_> = regions
+            .iter()
+            .filter(|n| n.attributes.hemisphere == Some("left".to_string()))
+            .collect();
+        let right: Vec<_> = regions
+            .iter()
+            .filter(|n| n.attributes.hemisphere == Some("right".to_string()))
+            .collect();
         assert_eq!(left.len(), 34);
         assert_eq!(right.len(), 34);
     }
@@ -1445,8 +1494,12 @@ mod tests {
         let mut builder = ConnectomeBuilder::new();
         builder.add_desikan_killiany_regions().unwrap();
 
-        let node_ids: Vec<_> = builder.store.get_nodes_by_type(NodeType::Region)
-            .iter().map(|n| n.id.clone()).collect();
+        let node_ids: Vec<_> = builder
+            .store
+            .get_nodes_by_type(NodeType::Region)
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
 
         // Create a simple ring connectivity
         let n = node_ids.len();
@@ -1473,25 +1526,29 @@ mod tests {
 
         // Create a chain: A -> B -> C -> D
         for id in ["A", "B", "C", "D"] {
-            store.add_node(ConnectomeNode {
-                id: id.to_string(),
-                node_type: NodeType::Region,
-                label: id.to_string(),
-                attributes: NodeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_node(ConnectomeNode {
+                    id: id.to_string(),
+                    node_type: NodeType::Region,
+                    label: id.to_string(),
+                    attributes: NodeAttributes::default(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
 
         for (s, t) in [("A", "B"), ("B", "C"), ("C", "D")] {
-            store.add_edge(ConnectomeEdge {
-                source: s.to_string(),
-                target: t.to_string(),
-                edge_type: EdgeType::StructuralTract,
-                attributes: EdgeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_edge(ConnectomeEdge {
+                    source: s.to_string(),
+                    target: t.to_string(),
+                    edge_type: EdgeType::StructuralTract,
+                    attributes: EdgeAttributes::default(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
 
         // 1-hop from A
@@ -1512,28 +1569,33 @@ mod tests {
         let store = ConnectomeStore::new();
 
         for id in ["A", "B", "C", "D"] {
-            store.add_node(ConnectomeNode {
-                id: id.to_string(),
-                node_type: NodeType::Region,
-                label: id.to_string(),
-                attributes: NodeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_node(ConnectomeNode {
+                    id: id.to_string(),
+                    node_type: NodeType::Region,
+                    label: id.to_string(),
+                    attributes: NodeAttributes::default(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
 
         for (s, t) in [("A", "B"), ("B", "C"), ("C", "D"), ("A", "D")] {
-            store.add_edge(ConnectomeEdge {
-                source: s.to_string(),
-                target: t.to_string(),
-                edge_type: EdgeType::StructuralTract,
-                attributes: EdgeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_edge(ConnectomeEdge {
+                    source: s.to_string(),
+                    target: t.to_string(),
+                    edge_type: EdgeType::StructuralTract,
+                    attributes: EdgeAttributes::default(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
 
-        let subgraph = store.extract_subgraph(&["A".to_string(), "B".to_string(), "C".to_string()]).unwrap();
+        let subgraph =
+            store.extract_subgraph(&["A".to_string(), "B".to_string(), "C".to_string()]).unwrap();
         assert_eq!(subgraph.nodes.len(), 3);
         assert_eq!(subgraph.edges.len(), 2); // A-B, B-C (not C-D or A-D)
     }
@@ -1543,8 +1605,12 @@ mod tests {
         let mut builder = ConnectomeBuilder::new();
         builder.add_desikan_killiany_regions().unwrap();
 
-        let node_ids: Vec<_> = builder.store.get_nodes_by_type(NodeType::Region)
-            .iter().map(|n| n.id.clone()).collect();
+        let node_ids: Vec<_> = builder
+            .store
+            .get_nodes_by_type(NodeType::Region)
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
 
         let n = node_ids.len();
         let mut data = vec![0.0f32; n * n];
@@ -1567,24 +1633,28 @@ mod tests {
         let store = ConnectomeStore::new();
         let max_node = edges.iter().flat_map(|(a, b)| [*a, *b]).max().unwrap_or(0);
         for i in 0..=max_node {
-            store.add_node(ConnectomeNode {
-                id: format!("n{i}"),
-                node_type: NodeType::Region,
-                label: format!("n{i}"),
-                attributes: NodeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_node(ConnectomeNode {
+                    id: format!("n{i}"),
+                    node_type: NodeType::Region,
+                    label: format!("n{i}"),
+                    attributes: NodeAttributes::default(),
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
         for &(a, b) in edges {
-            store.add_edge(ConnectomeEdge {
-                source: format!("n{a}"),
-                target: format!("n{b}"),
-                edge_type: EdgeType::StructuralTract,
-                attributes: EdgeAttributes { weight: 1.0, ..Default::default() },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
-            }).unwrap();
+            store
+                .add_edge(ConnectomeEdge {
+                    source: format!("n{a}"),
+                    target: format!("n{b}"),
+                    edge_type: EdgeType::StructuralTract,
+                    attributes: EdgeAttributes { weight: 1.0, ..Default::default() },
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                })
+                .unwrap();
         }
         store
     }
@@ -1651,8 +1721,12 @@ mod tests {
 
         let mut builder = ConnectomeBuilder::new();
         builder.add_schaefer_regions(N).unwrap();
-        let node_ids: Vec<String> = builder.store.get_nodes_by_type(NodeType::Region)
-            .iter().map(|n| n.id.clone()).collect();
+        let node_ids: Vec<String> = builder
+            .store
+            .get_nodes_by_type(NodeType::Region)
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
         assert_eq!(node_ids.len(), N);
 
         // Deterministic ring-lattice adjacency: connect node i to its K nearest
@@ -1683,7 +1757,8 @@ mod tests {
         assert!(metrics.rich_club_coefficient.is_finite());
 
         // 1-hop neighborhood of a node is exactly its K neighbors.
-        let nb = store.k_hop_neighborhood(&node_ids[0], 1, Some(EdgeType::StructuralTract)).unwrap();
+        let nb =
+            store.k_hop_neighborhood(&node_ids[0], 1, Some(EdgeType::StructuralTract)).unwrap();
         assert_eq!(nb.len(), K + 1, "node + its K neighbors");
 
         // Serialization round-trip preserves the macro-scale graph.
@@ -1700,18 +1775,20 @@ mod tests {
     fn test_join_region_spatial() {
         let store = ConnectomeStore::new();
 
-        store.add_node(ConnectomeNode {
-            id: "lh_hipp".to_string(),
-            node_type: NodeType::Region,
-            label: "Hippocampus".to_string(),
-            attributes: NodeAttributes {
-                hemisphere: Some("left".to_string()),
-                coordinates_mni: Some([-24.0, -18.0, -18.0]),
-                ..Default::default()
-            },
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-        }).unwrap();
+        store
+            .add_node(ConnectomeNode {
+                id: "lh_hipp".to_string(),
+                node_type: NodeType::Region,
+                label: "Hippocampus".to_string(),
+                attributes: NodeAttributes {
+                    hemisphere: Some("left".to_string()),
+                    coordinates_mni: Some([-24.0, -18.0, -18.0]),
+                    ..Default::default()
+                },
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .unwrap();
 
         // Nearby neurons (within ~3mm of the region centroid).
         store.add_neuron_node("n_near1", [-23.0, -17.0, -17.0], Some("glutamate"), None).unwrap();
@@ -1719,9 +1796,7 @@ mod tests {
         // Distant neuron (right hemisphere, far away).
         store.add_neuron_node("n_far", [40.0, 30.0, 20.0], Some("glutamate"), None).unwrap();
 
-        let joined = store
-            .join_region("lh_hipp", &[NodeType::Neuron], 8.0)
-            .unwrap();
+        let joined = store.join_region("lh_hipp", &[NodeType::Neuron], 8.0).unwrap();
         let ids: Vec<&str> = joined.iter().map(|(n, _)| n.id.as_str()).collect();
         assert_eq!(ids.len(), 2, "only the two nearby neurons join");
         assert!(ids.contains(&"n_near1"));
@@ -1769,7 +1844,7 @@ mod tests {
     #[test]
     fn test_micro_scale_load_checkpoint() {
         const N: usize = 5_000; // neurons
-        const K: usize = 20;     // average synapse degree (directed)
+        const K: usize = 20; // average synapse degree (directed)
 
         let store = ConnectomeStore::new();
         for i in 0..N {
@@ -1789,7 +1864,9 @@ mod tests {
                 if j != i {
                     let w = ((i + j) % 100) as f32 / 100.0 + 0.01;
                     let nt = if i % 4 == 0 { Some("gaba") } else { Some("glutamate") };
-                    store.add_synapse_edge(&format!("n{i}"), &format!("n{j}"), w, nt, None, None).unwrap();
+                    store
+                        .add_synapse_edge(&format!("n{i}"), &format!("n{j}"), w, nt, None, None)
+                        .unwrap();
                     synapses += 1;
                 }
             }
@@ -1814,30 +1891,36 @@ mod tests {
     #[test]
     fn test_simulation_scope_record_and_query() {
         let store = ConnectomeStore::new();
-        store.add_node(ConnectomeNode {
-            id: "ctx_l".to_string(),
-            node_type: NodeType::Region,
-            label: "ctx_l".to_string(),
-            attributes: NodeAttributes::default(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-        }).unwrap();
-        store.add_node(ConnectomeNode {
-            id: "hip_l".to_string(),
-            node_type: NodeType::Region,
-            label: "hip_l".to_string(),
-            attributes: NodeAttributes::default(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-        }).unwrap();
-        store.add_edge(ConnectomeEdge {
-            source: "ctx_l".to_string(),
-            target: "hip_l".to_string(),
-            edge_type: EdgeType::FunctionalConnectivity,
-            attributes: EdgeAttributes::default(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
-        }).unwrap();
+        store
+            .add_node(ConnectomeNode {
+                id: "ctx_l".to_string(),
+                node_type: NodeType::Region,
+                label: "ctx_l".to_string(),
+                attributes: NodeAttributes::default(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .unwrap();
+        store
+            .add_node(ConnectomeNode {
+                id: "hip_l".to_string(),
+                node_type: NodeType::Region,
+                label: "hip_l".to_string(),
+                attributes: NodeAttributes::default(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .unwrap();
+        store
+            .add_edge(ConnectomeEdge {
+                source: "ctx_l".to_string(),
+                target: "hip_l".to_string(),
+                edge_type: EdgeType::FunctionalConnectivity,
+                attributes: EdgeAttributes::default(),
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .unwrap();
 
         // A neural-mass run over ctx_l should record the node and its incident edge.
         store.record_simulation_scope("run1", &["ctx_l".to_string()]).unwrap();
@@ -1859,7 +1942,10 @@ mod tests {
         // Scope survives serialization round-trip.
         let bytes = store.to_bytes().unwrap();
         let restored = ConnectomeStore::from_bytes(&bytes).unwrap();
-        assert_eq!(restored.get_simulation_scope("run1").unwrap().node_ids, vec!["ctx_l".to_string()]);
+        assert_eq!(
+            restored.get_simulation_scope("run1").unwrap().node_ids,
+            vec!["ctx_l".to_string()]
+        );
         assert_eq!(restored.get_simulation_scope("run2").unwrap().node_ids.len(), 0);
     }
 }

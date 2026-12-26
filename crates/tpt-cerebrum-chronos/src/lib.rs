@@ -14,16 +14,18 @@ use ahash::AHashMap;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use ndarray::{Array1, Array2, Axis};
-use rustfft::{FftPlanner, num_complex::Complex};
+use rustfft::{num_complex::Complex, FftPlanner};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
-use tpt_cerebrum_tsdb::{TimeSeriesDb, ChannelMetadata, ChannelType, QueryResult, TsdbConfig};
-use tpt_cerebrum_stream::{StreamProcessor, StreamConfig, ChannelConfig, ChannelUnit, SamplePacket, SpikeEvent};
-use tpt_cerebrum_capability::{ResourceClass, Action, Scope};
+use tpt_cerebrum_stream::{
+    ChannelConfig, ChannelUnit, SamplePacket, SpikeEvent, StreamConfig, StreamProcessor,
+};
+use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb, TsdbConfig};
 
 /// Errors for chronos operations
 #[derive(Error, Debug)]
@@ -312,12 +314,7 @@ impl ChronosModule {
         lfp_config: LfpAnalysisConfig,
         erp_config: ErpConfig,
     ) -> Self {
-        Self {
-            core: Some(core),
-            spike_sorting_config,
-            lfp_config,
-            erp_config,
-        }
+        Self { core: Some(core), spike_sorting_config, lfp_config, erp_config }
     }
 
     /// Config-only module for spike sorting. No core is attached, so only the
@@ -383,15 +380,17 @@ impl ChronosModule {
         channel_configs: Vec<ChannelConfig>,
         sample_data: &[SamplePacket],
     ) -> Result<()> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "eeg_raw",
-            "write",
-            None,
-            Some(subject_id),
-            Some(&format!("ingest:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "eeg_raw",
+                "write",
+                None,
+                Some(subject_id),
+                Some(&format!("ingest:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         // Register channels in TSDB
         let tsdb = self.require_core()?.tsdb();
@@ -421,7 +420,8 @@ impl ChronosModule {
         let mut by_channel: HashMap<u16, Vec<(i64, f32)>> = HashMap::new();
         for packet in sample_data {
             let physical_value = packet.sample as f32 * 0.195; // Example gain
-            by_channel.entry(packet.channel_id)
+            by_channel
+                .entry(packet.channel_id)
                 .or_default()
                 .push((packet.timestamp_ns as i64, physical_value));
         }
@@ -445,24 +445,29 @@ impl ChronosModule {
         session_id: &str,
         channel_id: &str,
     ) -> Result<SpikeSortingResult> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "neuropixels_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("spike_sort:{}:{}:{}", subject_id, session_id, channel_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "neuropixels_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("spike_sort:{}:{}:{}", subject_id, session_id, channel_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         // Query raw data from TSDB
         let tsdb = self.require_core()?.tsdb();
         let start = Utc::now() - chrono::Duration::hours(1);
         let end = Utc::now() + chrono::Duration::hours(1);
 
-        let result = tsdb.query(subject_id, session_id, &[channel_id.to_string()], start, end, false).await?;
+        let result = tsdb
+            .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
+            .await?;
 
-        let (timestamps, values) = result.get_channel(channel_id)
+        let (timestamps, values) = result
+            .get_channel(channel_id)
             .ok_or_else(|| ChronosError::InvalidFormat("Channel not found".to_string()))?;
 
         // Run spike sorting. Every method routes through the same
@@ -553,12 +558,7 @@ impl SpikeSorter {
 
         // --- 2. Peak detection -----------------------------------------
         let refractory_samples = ((cfg.refractory_period_ms / 1000.0) * fs).max(1.0) as usize;
-        let peaks = detect_peaks(
-            values,
-            threshold,
-            refractory_samples,
-            cfg.detect_negative_peaks,
-        );
+        let peaks = detect_peaks(values, threshold, refractory_samples, cfg.detect_negative_peaks);
         if peaks.is_empty() {
             return Ok(Vec::new());
         }
@@ -626,25 +626,19 @@ impl SpikeSorter {
 
             // SNR: peak-to-peak amplitude of the mean waveform over the noise
             // floor, the standard definition in the sorting literature.
-            let peak_to_peak = mean_waveform
-                .iter()
-                .fold(f32::NEG_INFINITY, |a, b| a.max(*b))
+            let peak_to_peak = mean_waveform.iter().fold(f32::NEG_INFINITY, |a, b| a.max(*b))
                 - mean_waveform.iter().fold(f32::INFINITY, |a, b| a.min(*b));
             let snr = peak_to_peak / (2.0 * sigma);
 
             // ISI violations: fraction of consecutive spikes closer together
             // than the refractory period. A well-isolated single unit should be
             // near zero; a high rate means the cluster merges multiple units.
-            let mut spike_times_s: Vec<f32> = member_idx
-                .iter()
-                .map(|&i| kept_peaks[i] as f32 / fs)
-                .collect();
+            let mut spike_times_s: Vec<f32> =
+                member_idx.iter().map(|&i| kept_peaks[i] as f32 / fs).collect();
             spike_times_s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let refractory_s = cfg.refractory_period_ms / 1000.0;
-            let violations = spike_times_s
-                .windows(2)
-                .filter(|w| (w[1] - w[0]) < refractory_s)
-                .count();
+            let violations =
+                spike_times_s.windows(2).filter(|w| (w[1] - w[0]) < refractory_s).count();
             let isi_violation_rate = if spike_times_s.len() > 1 {
                 violations as f32 / (spike_times_s.len() - 1) as f32
             } else {
@@ -671,7 +665,6 @@ impl SpikeSorter {
 }
 
 impl ChronosModule {
-
     /// Run LFP spectral analysis
     pub async fn run_lfp_analysis(
         &self,
@@ -680,32 +673,34 @@ impl ChronosModule {
         session_id: &str,
         channel_id: &str,
     ) -> Result<LfpAnalysisResult> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "eeg_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("lfp:{}:{}:{}", subject_id, session_id, channel_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "eeg_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("lfp:{}:{}:{}", subject_id, session_id, channel_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let tsdb = self.require_core()?.tsdb();
         let start = Utc::now() - chrono::Duration::hours(1);
         let end = Utc::now() + chrono::Duration::hours(1);
 
-        let result = tsdb.query(subject_id, session_id, &[channel_id.to_string()], start, end, false).await?;
+        let result = tsdb
+            .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
+            .await?;
 
-        let (_, values) = result.get_channel(channel_id)
+        let (_, values) = result
+            .get_channel(channel_id)
             .ok_or_else(|| ChronosError::InvalidFormat("Channel not found".to_string()))?;
 
         // Compute PSD using Welch's method
         let analyzer = SpectralAnalyzer::new(self.lfp_config.clone());
-        let psd = if self.lfp_config.compute_psd {
-            Some(analyzer.compute_psd(values)?)
-        } else {
-            None
-        };
+        let psd =
+            if self.lfp_config.compute_psd { Some(analyzer.compute_psd(values)?) } else { None };
 
         // Integrate the PSD over each canonical band. Using the trapezoidal
         // rule over the frequency axis (rather than a bare bin sum) keeps band
@@ -718,24 +713,25 @@ impl ChronosModule {
         }
 
         // Magnitude-squared coherence against the configured reference channel.
-        let coherence = match (&self.lfp_config.reference_channel, self.lfp_config.compute_coherence) {
-            (Some(reference), true) => {
-                let reference_result = tsdb
-                    .query(subject_id, session_id, &[reference.clone()], start, end, false)
-                    .await?;
-                match reference_result.get_channel(reference) {
-                    Some((_, ref_values)) => Some(CoherenceResult {
-                        target_channel: reference.clone(),
-                        ..analyzer.compute_coherence(values, ref_values)?
-                    }),
-                    None => {
-                        warn!("Reference channel {reference} not found; skipping coherence");
-                        None
+        let coherence =
+            match (&self.lfp_config.reference_channel, self.lfp_config.compute_coherence) {
+                (Some(reference), true) => {
+                    let reference_result = tsdb
+                        .query(subject_id, session_id, &[reference.clone()], start, end, false)
+                        .await?;
+                    match reference_result.get_channel(reference) {
+                        Some((_, ref_values)) => Some(CoherenceResult {
+                            target_channel: reference.clone(),
+                            ..analyzer.compute_coherence(values, ref_values)?
+                        }),
+                        None => {
+                            warn!("Reference channel {reference} not found; skipping coherence");
+                            None
+                        }
                     }
                 }
-            }
-            _ => None,
-        };
+                _ => None,
+            };
 
         // Tort modulation-index comodulogram.
         let pac = if self.lfp_config.compute_phase_amplitude_coupling {
@@ -821,11 +817,8 @@ impl SpectralAnalyzer {
             for (i, val) in buffer.iter().take(n_bins).enumerate() {
                 // Double all bins except DC and (for even N) Nyquist, since the
                 // one-sided spectrum folds the negative frequencies in.
-                let fold = if i == 0 || (window_size % 2 == 0 && i == n_bins - 1) {
-                    1.0
-                } else {
-                    2.0
-                };
+                let fold =
+                    if i == 0 || (window_size % 2 == 0 && i == n_bins - 1) { 1.0 } else { 2.0 };
                 psd_accum[i] += fold * val.norm_sqr() * scale;
             }
             window_count += 1;
@@ -833,16 +826,14 @@ impl SpectralAnalyzer {
         }
 
         if window_count == 0 {
-            return Err(ChronosError::LfpAnalysisError(
-                "no complete analysis windows".to_string(),
-            )
-            .into());
+            return Err(
+                ChronosError::LfpAnalysisError("no complete analysis windows".to_string()).into()
+            );
         }
 
         let power: Vec<f32> = psd_accum.iter().map(|p| p / window_count as f32).collect();
-        let frequencies: Vec<f32> = (0..n_bins)
-            .map(|i| i as f32 * fs / window_size as f32)
-            .collect();
+        let frequencies: Vec<f32> =
+            (0..n_bins).map(|i| i as f32 * fs / window_size as f32).collect();
 
         Ok(PowerSpectralDensity { frequencies, power })
     }
@@ -916,15 +907,10 @@ impl SpectralAnalyzer {
             })
             .collect();
 
-        let frequencies: Vec<f32> = (0..n_bins)
-            .map(|i| i as f32 * fs / window_size as f32)
-            .collect();
+        let frequencies: Vec<f32> =
+            (0..n_bins).map(|i| i as f32 * fs / window_size as f32).collect();
 
-        Ok(CoherenceResult {
-            target_channel: String::new(),
-            frequencies,
-            coherence,
-        })
+        Ok(CoherenceResult { target_channel: String::new(), frequencies, coherence })
     }
 
     /// Tort et al. (2010) modulation-index comodulogram: for each
@@ -970,7 +956,6 @@ impl SpectralAnalyzer {
 }
 
 impl ChronosModule {
-
     /// Extract ERP from epoched data
     pub async fn extract_erp(
         &self,
@@ -981,23 +966,28 @@ impl ChronosModule {
         event_timestamps: &[i64], // Stimulus onset times in ns
         condition: &str,
     ) -> Result<ErpResult> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "eeg_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("erp:{}:{}:{}", subject_id, session_id, channel_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "eeg_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("erp:{}:{}:{}", subject_id, session_id, channel_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let tsdb = self.require_core()?.tsdb();
         let start = Utc::now() - chrono::Duration::hours(1);
         let end = Utc::now() + chrono::Duration::hours(1);
 
-        let result = tsdb.query(subject_id, session_id, &[channel_id.to_string()], start, end, false).await?;
+        let result = tsdb
+            .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
+            .await?;
 
-        let (timestamps, values) = result.get_channel(channel_id)
+        let (timestamps, values) = result
+            .get_channel(channel_id)
             .ok_or_else(|| ChronosError::InvalidFormat("Channel not found".to_string()))?;
 
         // Prefer the registered channel sample rate over an assumption; ERP
@@ -1075,10 +1065,7 @@ impl ChronosModule {
             } else {
                 0.0
             };
-            let max_abs = epoch
-                .iter()
-                .map(|v| (v - baseline).abs())
-                .fold(0.0f32, f32::max);
+            let max_abs = epoch.iter().map(|v| (v - baseline).abs()).fold(0.0f32, f32::max);
             if max_abs >= cfg.artifact_rejection_threshold {
                 rejected += 1;
                 continue;
@@ -1154,15 +1141,17 @@ impl ChronosModule {
         phase_band: (f32, f32),
         amp_band: (f32, f32),
     ) -> Result<PhaseAmplitudeCoupling> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "eeg_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("cfc:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "eeg_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("cfc:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         let tsdb = self.require_core()?.tsdb();
         let start = Utc::now() - chrono::Duration::hours(1);
@@ -1172,16 +1161,14 @@ impl ChronosModule {
         } else {
             vec![phase_channel.to_string(), amp_channel.to_string()]
         };
-        let result = tsdb
-            .query(subject_id, session_id, &channels, start, end, false)
-            .await?;
+        let result = tsdb.query(subject_id, session_id, &channels, start, end, false).await?;
 
-        let (_, phase_values) = result
-            .get_channel(phase_channel)
-            .ok_or_else(|| ChronosError::InvalidFormat(format!("Channel {phase_channel} not found")))?;
-        let (_, amp_values) = result
-            .get_channel(amp_channel)
-            .ok_or_else(|| ChronosError::InvalidFormat(format!("Channel {amp_channel} not found")))?;
+        let (_, phase_values) = result.get_channel(phase_channel).ok_or_else(|| {
+            ChronosError::InvalidFormat(format!("Channel {phase_channel} not found"))
+        })?;
+        let (_, amp_values) = result.get_channel(amp_channel).ok_or_else(|| {
+            ChronosError::InvalidFormat(format!("Channel {amp_channel} not found"))
+        })?;
 
         let fs = tsdb
             .get_channel(phase_channel)
@@ -1224,15 +1211,17 @@ impl ChronosModule {
         session_id: &str,
         channel_ids: &[String],
     ) -> Result<HashMap<String, f32>> {
-        self.require_core()?.verify_and_audit(
-            token,
-            "eeg_raw",
-            "read",
-            None,
-            Some(subject_id),
-            Some(&format!("synchrony:{}:{}", subject_id, session_id)),
-            AuditOutcome::Success,
-        ).await?;
+        self.require_core()?
+            .verify_and_audit(
+                token,
+                "eeg_raw",
+                "read",
+                None,
+                Some(subject_id),
+                Some(&format!("synchrony:{}:{}", subject_id, session_id)),
+                AuditOutcome::Success,
+            )
+            .await?;
 
         if channel_ids.len() < 2 {
             return Err(ChronosError::OscillatoryAnalysisError(
@@ -1244,17 +1233,10 @@ impl ChronosModule {
         let tsdb = self.require_core()?.tsdb();
         let start = Utc::now() - chrono::Duration::hours(1);
         let end = Utc::now() + chrono::Duration::hours(1);
-        let result = tsdb
-            .query(subject_id, session_id, channel_ids, start, end, false)
-            .await?;
+        let result = tsdb.query(subject_id, session_id, channel_ids, start, end, false).await?;
 
         let fs = self.lfp_config.sample_rate;
-        let band = self
-            .lfp_config
-            .freq_bands
-            .get("alpha")
-            .copied()
-            .unwrap_or((8.0, 12.0));
+        let band = self.lfp_config.freq_bands.get("alpha").copied().unwrap_or((8.0, 12.0));
 
         // Precompute the analytic-signal phase for each channel once.
         let mut phases: Vec<(String, Vec<f32>)> = Vec::new();
@@ -1345,11 +1327,7 @@ fn detect_peaks(
         let mut best = i;
         let mut j = i;
         while j < values.len() && crossed(values[j]) {
-            let better = if negative {
-                values[j] < values[best]
-            } else {
-                values[j] > values[best]
-            };
+            let better = if negative { values[j] < values[best] } else { values[j] > values[best] };
             if better {
                 best = j;
             }
@@ -1384,18 +1362,14 @@ fn pca_features(waveforms: &[Vec<f32>], n_components: usize) -> Vec<Vec<f32>> {
     for m in &mut mean {
         *m /= n as f32;
     }
-    let centered: Vec<Vec<f32>> = waveforms
-        .iter()
-        .map(|w| w.iter().zip(&mean).map(|(v, m)| v - m).collect())
-        .collect();
+    let centered: Vec<Vec<f32>> =
+        waveforms.iter().map(|w| w.iter().zip(&mean).map(|(v, m)| v - m).collect()).collect();
 
     let mut components: Vec<Vec<f32>> = Vec::with_capacity(k);
     let mut first_energy = 0.0f32;
     for c in 0..k {
         // Deterministic, non-degenerate start vector.
-        let mut v: Vec<f32> = (0..d)
-            .map(|i| ((i + c + 1) as f32 * 0.6180339887).sin())
-            .collect();
+        let mut v: Vec<f32> = (0..d).map(|i| ((i + c + 1) as f32 * 0.6180339887).sin()).collect();
         normalize(&mut v);
 
         // Default to a zero component: if this direction carries no variance
@@ -1442,12 +1416,7 @@ fn pca_features(waveforms: &[Vec<f32>], n_components: usize) -> Vec<Vec<f32>> {
 
     centered
         .iter()
-        .map(|row| {
-            components
-                .iter()
-                .map(|c| row.iter().zip(c).map(|(a, b)| a * b).sum())
-                .collect()
-        })
+        .map(|row| components.iter().map(|c| row.iter().zip(c).map(|(a, b)| a * b).sum()).collect())
         .collect()
 }
 
@@ -1509,14 +1478,8 @@ fn kmeans(features: &[Vec<f32>], k: usize, max_iter: usize) -> Vec<usize> {
             .iter()
             .enumerate()
             .max_by(|a, b| {
-                let da = centroids
-                    .iter()
-                    .map(|c| sq_dist(a.1, c))
-                    .fold(f32::INFINITY, f32::min);
-                let db = centroids
-                    .iter()
-                    .map(|c| sq_dist(b.1, c))
-                    .fold(f32::INFINITY, f32::min);
+                let da = centroids.iter().map(|c| sq_dist(a.1, c)).fold(f32::INFINITY, f32::min);
+                let db = centroids.iter().map(|c| sq_dist(b.1, c)).fold(f32::INFINITY, f32::min);
                 da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
             })
             .map(|(i, _)| i)
@@ -1617,10 +1580,8 @@ fn template_match(waveforms: &[Vec<f32>], seeds: &[usize]) -> Vec<usize> {
         }
     }
 
-    let norms: Vec<f32> = templates
-        .iter()
-        .map(|t| t.iter().map(|v| v * v).sum::<f32>().sqrt())
-        .collect();
+    let norms: Vec<f32> =
+        templates.iter().map(|t| t.iter().map(|v| v * v).sum::<f32>().sqrt()).collect();
 
     let assignments: Vec<usize> = waveforms
         .iter()
@@ -1660,18 +1621,10 @@ fn cluster_separation(
     assignments: &[usize],
     unit: usize,
 ) -> (Option<f32>, Option<f32>) {
-    let members: Vec<&Vec<f32>> = features
-        .iter()
-        .zip(assignments)
-        .filter(|(_, &a)| a == unit)
-        .map(|(f, _)| f)
-        .collect();
-    let others: Vec<&Vec<f32>> = features
-        .iter()
-        .zip(assignments)
-        .filter(|(_, &a)| a != unit)
-        .map(|(f, _)| f)
-        .collect();
+    let members: Vec<&Vec<f32>> =
+        features.iter().zip(assignments).filter(|(_, &a)| a == unit).map(|(f, _)| f).collect();
+    let others: Vec<&Vec<f32>> =
+        features.iter().zip(assignments).filter(|(_, &a)| a != unit).map(|(f, _)| f).collect();
 
     let d = features.first().map_or(0, |f| f.len());
     if d == 0 || members.len() <= d + 1 || others.is_empty() {
@@ -1727,15 +1680,10 @@ fn cluster_separation(
         .collect();
     distances.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-    let isolation_distance = distances
-        .get(members.len().saturating_sub(1))
-        .map(|d| *d as f32);
+    let isolation_distance = distances.get(members.len().saturating_sub(1)).map(|d| *d as f32);
 
     // L-ratio: Σ (1 − CDF_χ²_d(D²)) over non-members, divided by cluster size.
-    let l: f64 = distances
-        .iter()
-        .map(|d2| 1.0 - chi2_cdf(*d2, d as f64))
-        .sum();
+    let l: f64 = distances.iter().map(|d2| 1.0 - chi2_cdf(*d2, d as f64)).sum();
     let l_ratio = Some((l / members.len() as f64) as f32);
 
     (isolation_distance, l_ratio)
@@ -1746,13 +1694,12 @@ fn cluster_separation(
 fn invert(m: &[Vec<f64>]) -> Option<Vec<Vec<f64>>> {
     let n = m.len();
     let mut a: Vec<Vec<f64>> = m.to_vec();
-    let mut inv: Vec<Vec<f64>> = (0..n)
-        .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect())
-        .collect();
+    let mut inv: Vec<Vec<f64>> =
+        (0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect();
 
     for col in 0..n {
-        let pivot = (col..n)
-            .max_by(|&x, &y| a[x][col].abs().partial_cmp(&a[y][col].abs()).unwrap())?;
+        let pivot =
+            (col..n).max_by(|&x, &y| a[x][col].abs().partial_cmp(&a[y][col].abs()).unwrap())?;
         if a[pivot][col].abs() < 1e-12 {
             return None;
         }
@@ -1847,10 +1794,7 @@ fn quality_summary(units: &[UnitInfo]) -> HashMap<String, f32> {
         return out;
     }
     let n = units.len() as f32;
-    out.insert(
-        "mean_snr".to_string(),
-        units.iter().map(|u| u.snr).sum::<f32>() / n,
-    );
+    out.insert("mean_snr".to_string(), units.iter().map(|u| u.snr).sum::<f32>() / n);
     out.insert(
         "mean_isi_violation_rate".to_string(),
         units.iter().map(|u| u.isi_violation_rate).sum::<f32>() / n,
@@ -1877,10 +1821,7 @@ fn quality_summary(units: &[UnitInfo]) -> HashMap<String, f32> {
     // ISI violations < 1%.
     out.insert(
         "well_isolated_units".to_string(),
-        units
-            .iter()
-            .filter(|u| u.snr >= 4.0 && u.isi_violation_rate < 0.01)
-            .count() as f32,
+        units.iter().filter(|u| u.snr >= 4.0 && u.isi_violation_rate < 0.01).count() as f32,
     );
     out
 }
@@ -2030,18 +1971,10 @@ fn cross_modulation_index(
         return 0.0;
     }
 
-    let phase = analytic_phase(&bandpass_filtfilt(
-        &phase_signal[..n],
-        phase_band.0,
-        phase_band.1,
-        fs,
-    ));
-    let envelope = analytic_envelope(&bandpass_filtfilt(
-        &amp_signal[..n],
-        amp_band.0,
-        amp_band.1,
-        fs,
-    ));
+    let phase =
+        analytic_phase(&bandpass_filtfilt(&phase_signal[..n], phase_band.0, phase_band.1, fs));
+    let envelope =
+        analytic_envelope(&bandpass_filtfilt(&amp_signal[..n], amp_band.0, amp_band.1, fs));
 
     // Discard filter edge transients (10% at each end).
     let skip = n / 10;
@@ -2059,11 +1992,8 @@ fn cross_modulation_index(
         counts[bin] += 1;
     }
 
-    let means: Vec<f64> = sums
-        .iter()
-        .zip(&counts)
-        .map(|(s, &c)| if c > 0 { s / c as f64 } else { 0.0 })
-        .collect();
+    let means: Vec<f64> =
+        sums.iter().zip(&counts).map(|(s, &c)| if c > 0 { s / c as f64 } else { 0.0 }).collect();
     let total: f64 = means.iter().sum();
     if total <= 0.0 {
         return 0.0;
@@ -2071,11 +2001,7 @@ fn cross_modulation_index(
 
     let p: Vec<f64> = means.iter().map(|m| m / total).collect();
     let uniform = 1.0 / n_bins as f64;
-    let kl: f64 = p
-        .iter()
-        .filter(|v| **v > 0.0)
-        .map(|v| v * (v / uniform).ln())
-        .sum();
+    let kl: f64 = p.iter().filter(|v| **v > 0.0).map(|v| v * (v / uniform).ln()).sum();
 
     (kl / (n_bins as f64).ln()).clamp(0.0, 1.0) as f32
 }
@@ -2113,11 +2039,7 @@ fn phase_synchrony(a: &[f32], b: &[f32]) -> (f32, f32, f32) {
     let nf = n as f64;
     let plv = ((sum_re / nf).powi(2) + (sum_im / nf).powi(2)).sqrt();
     let pli = (sign_sum / nf).abs();
-    let wpli = if wpli_den > 1e-12 {
-        (wpli_num / wpli_den).abs()
-    } else {
-        0.0
-    };
+    let wpli = if wpli_den > 1e-12 { (wpli_num / wpli_den).abs() } else { 0.0 };
     (plv as f32, pli as f32, wpli as f32)
 }
 
@@ -2131,16 +2053,9 @@ fn detect_erp_components(
     let mut out = HashMap::new();
     for component in components {
         let (lo, hi) = component.window_ms;
-        let candidate = time_axis
-            .iter()
-            .zip(erp)
-            .filter(|(t, _)| **t >= lo && **t <= hi)
-            .max_by(|a, b| {
-                let (va, vb) = if component.positive {
-                    (*a.1, *b.1)
-                } else {
-                    (-*a.1, -*b.1)
-                };
+        let candidate =
+            time_axis.iter().zip(erp).filter(|(t, _)| **t >= lo && **t <= hi).max_by(|a, b| {
+                let (va, vb) = if component.positive { (*a.1, *b.1) } else { (-*a.1, -*b.1) };
                 va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
             });
         if let Some((t, _)) = candidate {
@@ -2157,11 +2072,7 @@ mod tests {
     const PI: f32 = std::f32::consts::PI;
 
     fn module_config() -> (SpikeSortingConfig, LfpAnalysisConfig, ErpConfig) {
-        (
-            SpikeSortingConfig::default(),
-            LfpAnalysisConfig::default(),
-            ErpConfig::default(),
-        )
+        (SpikeSortingConfig::default(), LfpAnalysisConfig::default(), ErpConfig::default())
     }
 
     /// Build a `ChronosModule`-free harness: the numerics live in free
@@ -2210,9 +2121,8 @@ mod tests {
     #[test]
     fn mad_sigma_is_robust_to_spikes() {
         // Gaussian-ish noise with sigma ~1, plus a handful of huge outliers.
-        let mut signal: Vec<f32> = (0..2000)
-            .map(|i| ((i as f32 * 0.7).sin() + (i as f32 * 1.9).cos()) * 0.7)
-            .collect();
+        let mut signal: Vec<f32> =
+            (0..2000).map(|i| ((i as f32 * 0.7).sin() + (i as f32 * 1.9).cos()) * 0.7).collect();
         let clean_sigma = robust_noise_sigma(&signal);
         for i in (0..2000).step_by(200) {
             signal[i] = -100.0;
@@ -2315,7 +2225,8 @@ mod tests {
         let shape_a: Vec<f32> = (0..30)
             .map(|k| {
                 let t = k as f32 / 30.0;
-                -12.0 * (-((t - 0.3) * 6.0).powi(2)).exp() + 4.0 * (-((t - 0.7) * 8.0).powi(2)).exp()
+                -12.0 * (-((t - 0.3) * 6.0).powi(2)).exp()
+                    + 4.0 * (-((t - 0.7) * 8.0).powi(2)).exp()
             })
             .collect();
         let shape_b: Vec<f32> = (0..30)
@@ -2344,9 +2255,7 @@ mod tests {
             pos += (fs / 50.0) as usize; // ~50 Hz combined firing rate
         }
 
-        let timestamps: Vec<i64> = (0..n)
-            .map(|i| (i as f64 / fs as f64 * 1e9) as i64)
-            .collect();
+        let timestamps: Vec<i64> = (0..n).map(|i| (i as f64 / fs as f64 * 1e9) as i64).collect();
         (signal, timestamps, count_a, count_b)
     }
 
@@ -2408,16 +2317,12 @@ mod tests {
     fn offline_sorter_reports_no_units_on_pure_noise() {
         let fs = 30_000.0;
         let n = 30_000;
-        let signal: Vec<f32> = (0..n)
-            .map(|i| 0.4 * ((i as f32 * 0.31).sin() + (i as f32 * 1.13).cos()))
-            .collect();
+        let signal: Vec<f32> =
+            (0..n).map(|i| 0.4 * ((i as f32 * 0.31).sin() + (i as f32 * 1.13).cos())).collect();
         let timestamps: Vec<i64> = (0..n).map(|i| (i as f64 / fs as f64 * 1e9) as i64).collect();
 
         let units = sort_with(
-            SpikeSortingConfig {
-                sample_rate: fs,
-                ..Default::default()
-            },
+            SpikeSortingConfig { sample_rate: fs, ..Default::default() },
             &signal,
             &timestamps,
         );
@@ -2428,17 +2333,10 @@ mod tests {
     fn template_matching_agrees_with_kmeans_on_separable_units() {
         let fs = 30_000.0;
         let (signal, timestamps, _, _) = synthetic_recording(fs, 1.0);
-        let base = SpikeSortingConfig {
-            sample_rate: fs,
-            n_clusters: 2,
-            ..Default::default()
-        };
+        let base = SpikeSortingConfig { sample_rate: fs, n_clusters: 2, ..Default::default() };
         let a = sort_with(base.clone(), &signal, &timestamps);
         let b = sort_with(
-            SpikeSortingConfig {
-                method: SpikeSortingMethod::TemplateMatching,
-                ..base
-            },
+            SpikeSortingConfig { method: SpikeSortingMethod::TemplateMatching, ..base },
             &signal,
             &timestamps,
         );
@@ -2485,13 +2383,8 @@ mod tests {
         let signal: Vec<f32> = (0..n).map(|i| (2.0 * PI * 40.0 * i as f32 / fs).sin()).collect();
 
         let psd = module.compute_psd(&signal).unwrap();
-        let peak_idx = psd
-            .power
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .unwrap()
-            .0;
+        let peak_idx =
+            psd.power.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
         let peak_freq = psd.frequencies[peak_idx];
         assert!((peak_freq - 40.0).abs() < 1.5, "peak at {peak_freq} Hz");
     }
@@ -2508,15 +2401,11 @@ mod tests {
             ..LfpAnalysisConfig::default()
         });
         let fs = 1000.0f32;
-        let signal: Vec<f32> = (0..20_000)
-            .map(|i| (2.0 * PI * 100.0 * i as f32 / fs).sin())
-            .collect();
+        let signal: Vec<f32> =
+            (0..20_000).map(|i| (2.0 * PI * 100.0 * i as f32 / fs).sin()).collect();
         let psd = module.compute_psd(&signal).unwrap();
         let total = integrate_band(&psd, 0.0, fs / 2.0);
-        assert!(
-            (total - 0.5).abs() < 0.1,
-            "integrated power {total}, expected ~0.5"
-        );
+        assert!((total - 0.5).abs() < 0.1, "integrated power {total}, expected ~0.5");
     }
 
     #[test]
@@ -2527,9 +2416,8 @@ mod tests {
             ..LfpAnalysisConfig::default()
         });
         let fs = 1000.0f32;
-        let signal: Vec<f32> = (0..20_000)
-            .map(|i| (2.0 * PI * 10.0 * i as f32 / fs).sin())
-            .collect();
+        let signal: Vec<f32> =
+            (0..20_000).map(|i| (2.0 * PI * 10.0 * i as f32 / fs).sin()).collect();
         let psd = module.compute_psd(&signal).unwrap();
 
         let alpha = integrate_band(&psd, 8.0, 12.0);
@@ -2554,11 +2442,7 @@ mod tests {
             .collect();
 
         let same = module.compute_coherence(&x, &x).unwrap();
-        let at_20 = same
-            .frequencies
-            .iter()
-            .position(|f| (*f - 20.0).abs() < 1.0)
-            .unwrap();
+        let at_20 = same.frequencies.iter().position(|f| (*f - 20.0).abs() < 1.0).unwrap();
         assert!(same.coherence[at_20] > 0.99);
 
         // Two different frequencies should be incoherent at each other's peak.
@@ -2653,9 +2537,8 @@ mod tests {
 
         let n = 100_000;
         // Deterministic pseudo-noise well above the embedded signal.
-        let mut values: Vec<f32> = (0..n)
-            .map(|i| 20.0 * ((i as f32 * 0.37).sin() + (i as f32 * 1.71).cos()))
-            .collect();
+        let mut values: Vec<f32> =
+            (0..n).map(|i| 20.0 * ((i as f32 * 0.37).sin() + (i as f32 * 1.71).cos())).collect();
 
         // Inject a +8 µV positive deflection peaking 300 ms post-stimulus.
         let mut events = Vec::new();
@@ -2670,19 +2553,14 @@ mod tests {
         }
 
         let timestamps: Vec<i64> = (0..n).map(|i| (i as f64 / fs as f64 * 1e9) as i64).collect();
-        let avg = module
-            .epoch_and_average(&values, &timestamps, &events, fs)
-            .unwrap();
+        let avg = module.epoch_and_average(&values, &timestamps, &events, fs).unwrap();
 
         assert_eq!(avg.n_trials, 60);
         assert_eq!(avg.time_axis.len(), 1000);
         assert!((avg.time_axis[0] + 200.0).abs() < 1e-3);
 
         let p300 = avg.peak_latencies.get("P300").copied().unwrap();
-        assert!(
-            (p300 - 300.0).abs() < 50.0,
-            "P300 located at {p300} ms, expected ~300 ms"
-        );
+        assert!((p300 - 300.0).abs() < 50.0, "P300 located at {p300} ms, expected ~300 ms");
 
         // Averaging must suppress the noise: pre-stimulus baseline should be
         // far smaller than the single-trial noise amplitude of 20 µV.
@@ -2712,9 +2590,7 @@ mod tests {
         }
         let timestamps: Vec<i64> = (0..n).map(|i| (i as f64 / fs as f64 * 1e9) as i64).collect();
 
-        let err = module
-            .epoch_and_average(&values, &timestamps, &events, fs)
-            .unwrap_err();
+        let err = module.epoch_and_average(&values, &timestamps, &events, fs).unwrap_err();
         assert!(err.to_string().contains("Insufficient clean trials"));
         assert!(err.to_string().contains("rejected as artefactual"));
     }

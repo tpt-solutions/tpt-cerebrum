@@ -31,11 +31,7 @@ pub fn normalize_cell_type(raw: &str) -> Option<&'static str> {
 
 /// Map every alias in `raw_genes` to its canonical symbol, skipping unknowns.
 pub fn harmonize_gene_list(raw_genes: &[String]) -> Vec<String> {
-    raw_genes
-        .iter()
-        .filter_map(|g| normalize_gene_symbol(g))
-        .map(|s| s.to_string())
-        .collect()
+    raw_genes.iter().filter_map(|g| normalize_gene_symbol(g)).map(|s| s.to_string()).collect()
 }
 
 static GENE_ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {

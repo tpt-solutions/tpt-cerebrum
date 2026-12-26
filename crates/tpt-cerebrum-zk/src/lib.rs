@@ -14,14 +14,11 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use ark_bn254::{Bn254, Fr};
-use ark_groth16::{Groth16, Proof, ProvingKey, VerifyingKey, prepare_verifying_key};
-use ark_r1cs_std::{
-    alloc::AllocVar,
-    eq::EqGadget,
-    fields::fp::FpVar,
-    prelude::*,
+use ark_groth16::{prepare_verifying_key, Groth16, Proof, ProvingKey, VerifyingKey};
+use ark_r1cs_std::{alloc::AllocVar, eq::EqGadget, fields::fp::FpVar, prelude::*};
+use ark_relations::r1cs::{
+    ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, SynthesisError,
 };
-use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, SynthesisError};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use ark_snark::SNARK;
 use blake3::Hasher as Blake3Hasher;
@@ -85,8 +82,8 @@ impl Default for ZkConfig {
 pub struct ZkProof {
     pub proof_id: String,
     pub circuit_type: CircuitType,
-    pub proof: Vec<u8>,           // Serialized Groth16 proof
-    pub public_inputs: Vec<u8>,   // Serialized public inputs
+    pub proof: Vec<u8>,         // Serialized Groth16 proof
+    pub public_inputs: Vec<u8>, // Serialized public inputs
     pub verifying_key_hash: String,
     pub created_at: DateTime<Utc>,
     pub metadata: HashMap<String, String>,
@@ -95,9 +92,7 @@ pub struct ZkProof {
 /// Number of R1CS constraints a circuit produces. Groth16 keys are bound to this shape.
 fn circuit_shape<C: ConstraintSynthesizer<Fr>>(circuit: C) -> Result<usize> {
     let cs = ConstraintSystem::<Fr>::new_ref();
-    circuit
-        .generate_constraints(cs.clone())
-        .map_err(|e| ZkError::CircuitError(e.to_string()))?;
+    circuit.generate_constraints(cs.clone()).map_err(|e| ZkError::CircuitError(e.to_string()))?;
     Ok(cs.num_constraints())
 }
 
@@ -198,11 +193,7 @@ impl ZkSystem {
         vk.serialize_compressed(&mut vk_bytes)?;
         let vk_hash = self.hash_bytes(&vk_bytes);
 
-        let key_pair = KeyPair {
-            proving_key: pk,
-            verifying_key: vk,
-            verifying_key_hash: vk_hash,
-        };
+        let key_pair = KeyPair { proving_key: pk, verifying_key: vk, verifying_key_hash: vk_hash };
 
         self.keys.write().insert(circuit_type, key_pair.clone());
         self.key_shapes.write().insert(circuit_type, Some(shape));
@@ -238,11 +229,7 @@ impl ZkSystem {
 
         let vk_hash = self.hash_bytes(&vk_bytes);
 
-        let key_pair = KeyPair {
-            proving_key: pk,
-            verifying_key: vk,
-            verifying_key_hash: vk_hash,
-        };
+        let key_pair = KeyPair { proving_key: pk, verifying_key: vk, verifying_key_hash: vk_hash };
 
         self.keys.write().insert(circuit_type, key_pair);
         self.key_shapes.write().insert(circuit_type, None);
@@ -257,8 +244,9 @@ impl ZkSystem {
     ) -> Result<ZkProof> {
         circuit_type.ensure_implemented()?;
         let keys = self.keys.read();
-        let key_pair = keys.get(&circuit_type)
-            .ok_or_else(|| ZkError::ProvingKeyError(format!("No keys for circuit type {:?}", circuit_type)))?;
+        let key_pair = keys.get(&circuit_type).ok_or_else(|| {
+            ZkError::ProvingKeyError(format!("No keys for circuit type {:?}", circuit_type))
+        })?;
 
         // Refuse false statements before proving. Groth16 panics on an unsatisfied
         // witness in debug builds, so check satisfiability here and return an error.
@@ -315,12 +303,18 @@ impl ZkSystem {
     pub fn verify(&self, zk_proof: &ZkProof) -> Result<bool> {
         zk_proof.circuit_type.ensure_implemented()?;
         let keys = self.keys.read();
-        let key_pair = keys.get(&zk_proof.circuit_type)
-            .ok_or_else(|| ZkError::VerificationError(format!("No verifying key for circuit type {:?}", zk_proof.circuit_type)))?;
+        let key_pair = keys.get(&zk_proof.circuit_type).ok_or_else(|| {
+            ZkError::VerificationError(format!(
+                "No verifying key for circuit type {:?}",
+                zk_proof.circuit_type
+            ))
+        })?;
 
         // Verify the verifying key hash matches
         if zk_proof.verifying_key_hash != key_pair.verifying_key_hash {
-            return Err(ZkError::VerificationError("Verifying key hash mismatch".to_string()).into());
+            return Err(
+                ZkError::VerificationError("Verifying key hash mismatch".to_string()).into()
+            );
         }
 
         // Deserialize proof
@@ -355,7 +349,8 @@ impl ZkSystem {
 /// Serialize a vector of field elements for storage in a proof's public-input blob.
 fn serialize_fr_vec(v: &[Fr]) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
-    v.serialize_with_mode(&mut buf, Compress::Yes).map_err(|e| ZkError::SerializationError(e.to_string()))?;
+    v.serialize_with_mode(&mut buf, Compress::Yes)
+        .map_err(|e| ZkError::SerializationError(e.to_string()))?;
     Ok(buf)
 }
 
@@ -492,7 +487,10 @@ impl ModularityCircuit {
     pub fn from_graph(adjacency: Vec<Vec<bool>>, communities: Vec<usize>) -> Result<Self> {
         let n = adjacency.len();
         if !graph_shape_ok(&adjacency, n) || communities.len() != n {
-            return Err(ZkError::CircuitError("adjacency must be square and match the community vector".into()).into());
+            return Err(ZkError::CircuitError(
+                "adjacency must be square and match the community vector".into(),
+            )
+            .into());
         }
         for i in 0..n {
             if adjacency[i][i] {
@@ -505,10 +503,8 @@ impl ModularityCircuit {
             }
         }
 
-        let deg: Vec<i64> = adjacency
-            .iter()
-            .map(|row| row.iter().filter(|&&b| b).count() as i64)
-            .collect();
+        let deg: Vec<i64> =
+            adjacency.iter().map(|row| row.iter().filter(|&&b| b).count() as i64).collect();
         let m = deg.iter().sum::<i64>();
 
         let mut t = 0i64;
@@ -662,10 +658,8 @@ impl RichClubCircuit {
             }
         }
 
-        let deg: Vec<usize> = adjacency
-            .iter()
-            .map(|row| row.iter().filter(|&&b| b).count())
-            .collect();
+        let deg: Vec<usize> =
+            adjacency.iter().map(|row| row.iter().filter(|&&b| b).count()).collect();
         let member: Vec<bool> = deg.iter().map(|&d| d > degree_threshold).collect();
         let members = member.iter().filter(|&&b| b).count() as u64;
         let mut edges = 0u64;
@@ -915,23 +909,19 @@ pub fn run_feasibility_spike() -> Result<()> {
     // Flatten upper triangular for undirected graph
     let mut flat_adj = Vec::new();
     for i in 0..num_nodes {
-        for j in i+1..num_nodes {
+        for j in i + 1..num_nodes {
             flat_adj.push(adjacency[i][j]);
         }
     }
 
     let expected_count = 3; // 3 edges in the path
 
-    let circuit = EdgeCountCircuit {
-        adjacency: flat_adj,
-        expected_count,
-        num_nodes,
-    };
+    let circuit = EdgeCountCircuit { adjacency: flat_adj, expected_count, num_nodes };
 
     // Setup (trusted setup)
     println!("Generating proving/verifying keys...");
     let start = Instant::now();
-        let _key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone())?;
+    let _key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone())?;
     println!("Setup took: {:?}", start.elapsed());
 
     // Prove
@@ -1063,12 +1053,7 @@ pub mod verified_export {
         let (values_scaled, sum_scaled, l2_scaled) = scaled_moments(trajectory, scale);
         let n = trajectory.len() as u64;
 
-        let circuit = SimulationAggregateCircuit {
-            values_scaled,
-            n,
-            sum_scaled,
-            l2_scaled,
-        };
+        let circuit = SimulationAggregateCircuit { values_scaled, n, sum_scaled, l2_scaled };
 
         zk.ensure_key_for(CircuitType::SimulationAggregate, circuit.clone())?;
         let proof = zk.prove(CircuitType::SimulationAggregate, circuit)?;
@@ -1111,24 +1096,17 @@ mod tests {
 
         // Triangle graph: 3 nodes, 3 edges
         let num_nodes = 3;
-        let adjacency = vec![
-            vec![false, true, true],
-            vec![true, false, true],
-            vec![true, true, false],
-        ];
+        let adjacency =
+            vec![vec![false, true, true], vec![true, false, true], vec![true, true, false]];
 
         let mut flat_adj = Vec::new();
         for i in 0..num_nodes {
-            for j in i+1..num_nodes {
+            for j in i + 1..num_nodes {
                 flat_adj.push(adjacency[i][j]);
             }
         }
 
-        let circuit = EdgeCountCircuit {
-            adjacency: flat_adj,
-            expected_count: 3,
-            num_nodes,
-        };
+        let circuit = EdgeCountCircuit { adjacency: flat_adj, expected_count: 3, num_nodes };
 
         let _key_pair = zk_system.setup(CircuitType::EdgeCount, circuit.clone()).unwrap();
         let proof = zk_system.prove(CircuitType::EdgeCount, circuit).unwrap();
@@ -1246,14 +1224,10 @@ mod tests {
     #[cfg(feature = "verified-export")]
     #[test]
     fn test_verified_export_edge_count_roundtrip() {
-        use crate::verified_export::{export_edge_count, verify_export, flatten_upper_tri};
+        use crate::verified_export::{export_edge_count, flatten_upper_tri, verify_export};
         let zk = ZkSystem::new(ZkConfig::default());
         // Triangle graph: 3 nodes, 3 edges.
-        let adj = vec![
-            vec![false, true, true],
-            vec![true, false, true],
-            vec![true, true, false],
-        ];
+        let adj = vec![vec![false, true, true], vec![true, false, true], vec![true, true, false]];
         let export = export_edge_count(&zk, "subj-1", &adj, 3).unwrap();
         assert!(verify_export(&zk, &export).unwrap());
         assert_eq!(export.public_value, 3);
@@ -1264,21 +1238,27 @@ mod tests {
     #[cfg(feature = "verified-export")]
     #[test]
     fn test_simulation_aggregate_prove_verify() {
-        use crate::verified_export::{export_simulation_aggregate, scaled_moments, VerifiedSimulationAggregate};
+        use crate::verified_export::{
+            export_simulation_aggregate, scaled_moments, VerifiedSimulationAggregate,
+        };
         let zk = ZkSystem::new(ZkConfig::default());
 
         // A plausible macro-scale LFP proxy: 512 samples around a small offset.
-        let trajectory: Vec<f32> = (0..512)
-            .map(|i| (i as f32 * 0.05).sin() * 12.0 + 3.0)
-            .collect();
+        let trajectory: Vec<f32> = (0..512).map(|i| (i as f32 * 0.05).sin() * 12.0 + 3.0).collect();
         let scale = 1000i64;
 
-        let export = export_simulation_aggregate(&zk, "subj-1", "run-7", &trajectory, scale).unwrap();
+        let export =
+            export_simulation_aggregate(&zk, "subj-1", "run-7", &trajectory, scale).unwrap();
         assert_eq!(export.n, 512);
 
         // The prover's attested mean must match the true mean of the trajectory.
         let true_mean = trajectory.iter().map(|v| *v as f64).sum::<f64>() / 512.0;
-        assert!((export.mean() - true_mean).abs() < 1e-3, "mean mismatch: {} vs {}", export.mean(), true_mean);
+        assert!(
+            (export.mean() - true_mean).abs() < 1e-3,
+            "mean mismatch: {} vs {}",
+            export.mean(),
+            true_mean
+        );
 
         // End-to-end verification of the bundle.
         assert!(zk.verify(&export.proof).unwrap());
@@ -1333,10 +1313,7 @@ mod export_size_tests {
 
     fn edge_count(adj: &[Vec<bool>]) -> usize {
         let n = adj.len();
-        (0..n)
-            .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
-            .filter(|&(i, j)| adj[i][j])
-            .count()
+        (0..n).flat_map(|i| ((i + 1)..n).map(move |j| (i, j))).filter(|&(i, j)| adj[i][j]).count()
     }
 
     #[test]

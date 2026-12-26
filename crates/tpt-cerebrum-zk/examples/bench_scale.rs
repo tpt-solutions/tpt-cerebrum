@@ -50,33 +50,24 @@ fn bench_scale(num_nodes: usize, edge_prob: f64, iterations: usize) -> ScaleResu
     let mut rng = ark_std::rand::rngs::StdRng::seed_from_u64(0xCE11_EC11 + num_nodes as u64);
 
     let (adjacency, edge_count) = random_adjacency(&mut rng, num_nodes, edge_prob);
-    let circuit = EdgeCountCircuit {
-        adjacency: adjacency.clone(),
-        expected_count: edge_count,
-        num_nodes,
-    };
+    let circuit =
+        EdgeCountCircuit { adjacency: adjacency.clone(), expected_count: edge_count, num_nodes };
 
     let zk = ZkSystem::new(ZkConfig::default());
 
     // Setup (circuit-specific trusted setup for Groth16).
     let setup_start = Instant::now();
-    let _pk = zk
-        .setup(CircuitType::EdgeCount, circuit.clone())
-        .expect("setup failed");
+    let _pk = zk.setup(CircuitType::EdgeCount, circuit.clone()).expect("setup failed");
     let setup_ms = setup_start.elapsed().as_secs_f64() * 1e3;
 
     // Prove (warm-up excluded from stats).
-    let _ = zk
-        .prove(CircuitType::EdgeCount, circuit.clone())
-        .expect("warm-up prove failed");
+    let _ = zk.prove(CircuitType::EdgeCount, circuit.clone()).expect("warm-up prove failed");
 
     let mut prove_times = Vec::with_capacity(iterations);
     let mut last_proof = None;
     for _ in 0..iterations {
         let start = Instant::now();
-        let proof = zk
-            .prove(CircuitType::EdgeCount, circuit.clone())
-            .expect("prove failed");
+        let proof = zk.prove(CircuitType::EdgeCount, circuit.clone()).expect("prove failed");
         prove_times.push(start.elapsed().as_secs_f64() * 1e3);
         last_proof = Some(proof);
     }
@@ -146,15 +137,19 @@ fn main() {
     for (label, r) in &results {
         println!(
             "{:<28} {:>8} {:>10} {:>10.1} {:>10.1} {:>10.1} {:>10.1} {:>10.1}",
-            label, r.num_nodes, r.num_edges, r.setup_ms, r.prove_avg_ms, r.prove_min_ms, r.prove_max_ms, r.verify_avg_ms
+            label,
+            r.num_nodes,
+            r.num_edges,
+            r.setup_ms,
+            r.prove_avg_ms,
+            r.prove_min_ms,
+            r.prove_max_ms,
+            r.verify_avg_ms
         );
     }
 
     println!();
-    println!(
-        "{:<28} {:>12} {:>12}",
-        "Atlas", "Constraints", "Proof bytes"
-    );
+    println!("{:<28} {:>12} {:>12}", "Atlas", "Constraints", "Proof bytes");
     for (label, r) in &results {
         println!("{:<28} {:>12} {:>12}", label, r.num_constraints, r.proof_bytes);
     }
@@ -176,7 +171,9 @@ fn main() {
     // -------------------------------------------------------------------------
     println!();
     println!("Phase 3 ZK extension: simulation-aggregate circuit (mean + L2 energy of private trajectory)");
-    println!("========================================================================================");
+    println!(
+        "========================================================================================"
+    );
 
     // The 30 kHz / 30 000-sample window is the electrophysiology design target but
     // proves in multi-second; it is gated behind BENCH_FULL so the default run stays
@@ -201,12 +198,24 @@ fn main() {
     println!();
     println!(
         "{:<32} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}",
-        "Signal window", "Samples", "Constraints", "Setup ms", "Prove avg", "Prove max", "Verify avg"
+        "Signal window",
+        "Samples",
+        "Constraints",
+        "Setup ms",
+        "Prove avg",
+        "Prove max",
+        "Verify avg"
     );
     for (label, r) in &sim_results {
         println!(
             "{:<32} {:>10} {:>10} {:>10.1} {:>10.1} {:>10.1} {:>10.1}",
-            label, r.num_samples, r.num_constraints, r.setup_ms, r.prove_avg_ms, r.prove_max_ms, r.verify_avg_ms
+            label,
+            r.num_samples,
+            r.num_constraints,
+            r.setup_ms,
+            r.prove_avg_ms,
+            r.prove_max_ms,
+            r.verify_avg_ms
         );
     }
 
@@ -243,32 +252,24 @@ fn bench_simulation_aggregate(num_samples: usize, iterations: usize) -> SimScale
 
     let scale = 1000i64;
     let (values_scaled, sum_scaled, l2_scaled) = scaled_moments(&trajectory, scale);
-    let circuit = SimulationAggregateCircuit {
-        values_scaled,
-        n: num_samples as u64,
-        sum_scaled,
-        l2_scaled,
-    };
+    let circuit =
+        SimulationAggregateCircuit { values_scaled, n: num_samples as u64, sum_scaled, l2_scaled };
 
     let zk = ZkSystem::new(ZkConfig::default());
 
     let setup_start = Instant::now();
-    let _pk = zk
-        .setup(CircuitType::SimulationAggregate, circuit.clone())
-        .expect("setup failed");
+    let _pk = zk.setup(CircuitType::SimulationAggregate, circuit.clone()).expect("setup failed");
     let setup_ms = setup_start.elapsed().as_secs_f64() * 1e3;
 
-    let _ = zk
-        .prove(CircuitType::SimulationAggregate, circuit.clone())
-        .expect("warm-up prove failed");
+    let _ =
+        zk.prove(CircuitType::SimulationAggregate, circuit.clone()).expect("warm-up prove failed");
 
     let mut prove_times = Vec::with_capacity(iterations);
     let mut last_proof = None;
     for _ in 0..iterations {
         let start = Instant::now();
-        let proof = zk
-            .prove(CircuitType::SimulationAggregate, circuit.clone())
-            .expect("prove failed");
+        let proof =
+            zk.prove(CircuitType::SimulationAggregate, circuit.clone()).expect("prove failed");
         prove_times.push(start.elapsed().as_secs_f64() * 1e3);
         last_proof = Some(proof);
     }

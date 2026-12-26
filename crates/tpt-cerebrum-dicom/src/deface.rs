@@ -17,10 +17,10 @@
 use std::path::Path;
 
 use crate::transform_point;
-use tpt_math_linalg_fixed::Matrix4;
 use serde::{Deserialize, Serialize};
+use tpt_math_linalg_fixed::Matrix4;
 
-use crate::{VolumeDataType, parse_nifti};
+use crate::{parse_nifti, VolumeDataType};
 
 /// Configuration for the face ellipsoid mask, expressed as fractions of the
 /// brain's MNI152 bounding-box half-extents relative to the box center.
@@ -84,27 +84,15 @@ pub fn deface_nifti_file(
 
     let bytes = datatype_bytes(meta.data_type);
     if bytes == 0 {
-        return Err(anyhow::anyhow!(
-            "unsupported data type for defacing: {:?}",
-            meta.data_type
-        ));
+        return Err(anyhow::anyhow!("unsupported data type for defacing: {:?}", meta.data_type));
     }
 
-    let vox_offset = read_vox_offset(&buf)
-        .ok_or_else(|| anyhow::anyhow!("missing vox_offset"))?;
+    let vox_offset = read_vox_offset(&buf).ok_or_else(|| anyhow::anyhow!("missing vox_offset"))?;
 
     // Brain bounding box in MNI152 from the 8 spatial corners.
     let (cmin, cmax) = mni_bbox(&meta.affine, nx as usize, ny as usize, nz as usize);
-    let center = [
-        (cmin[0] + cmax[0]) / 2.0,
-        (cmin[1] + cmax[1]) / 2.0,
-        (cmin[2] + cmax[2]) / 2.0,
-    ];
-    let half = [
-        (cmax[0] - cmin[0]) / 2.0,
-        (cmax[1] - cmin[1]) / 2.0,
-        (cmax[2] - cmin[2]) / 2.0,
-    ];
+    let center = [(cmin[0] + cmax[0]) / 2.0, (cmin[1] + cmax[1]) / 2.0, (cmin[2] + cmax[2]) / 2.0];
+    let half = [(cmax[0] - cmin[0]) / 2.0, (cmax[1] - cmin[1]) / 2.0, (cmax[2] - cmin[2]) / 2.0];
     let ec = [
         center[0] + config.center_frac[0] * half[0],
         center[1] + config.center_frac[1] * half[1],
@@ -265,19 +253,12 @@ mod tests {
             &inp,
             [60, 72, 60, 0],
             [1.0, 1.0, 1.0, 1.0],
-            [
-                [1.0, 0.0, 0.0, -90.0],
-                [0.0, 1.0, 0.0, -126.0],
-                [0.0, 0.0, 1.0, -72.0],
-            ],
+            [[1.0, 0.0, 0.0, -90.0], [0.0, 1.0, 0.0, -126.0], [0.0, 0.0, 1.0, -72.0]],
         );
 
         let report = deface_nifti_file(&inp, &out, &DefaceConfig::default()).unwrap();
         assert!(report.voxels_defaced > 0, "face should be defaced");
-        assert!(
-            report.voxels_defaced < report.voxels_total,
-            "brain should be preserved"
-        );
+        assert!(report.voxels_defaced < report.voxels_total, "brain should be preserved");
 
         let out_buf = std::fs::read(&out).unwrap();
         // Reconstruct the affine and the face-ellipsoid center (same math as
@@ -291,16 +272,10 @@ mod tests {
         ]);
         let vox_offset = 352usize;
         let (cmin, cmax) = mni_bbox(&affine, 60, 72, 60);
-        let center = [
-            (cmin[0] + cmax[0]) / 2.0,
-            (cmin[1] + cmax[1]) / 2.0,
-            (cmin[2] + cmax[2]) / 2.0,
-        ];
-        let half = [
-            (cmax[0] - cmin[0]) / 2.0,
-            (cmax[1] - cmin[1]) / 2.0,
-            (cmax[2] - cmin[2]) / 2.0,
-        ];
+        let center =
+            [(cmin[0] + cmax[0]) / 2.0, (cmin[1] + cmax[1]) / 2.0, (cmin[2] + cmax[2]) / 2.0];
+        let half =
+            [(cmax[0] - cmin[0]) / 2.0, (cmax[1] - cmin[1]) / 2.0, (cmax[2] - cmin[2]) / 2.0];
         let ec = [
             center[0] + DefaceConfig::default().center_frac[0] * half[0],
             center[1] + DefaceConfig::default().center_frac[1] * half[1],
@@ -314,10 +289,18 @@ mod tests {
         let fy = (vc[1] as isize).clamp(0, 71) as usize;
         let fz = (vc[2] as isize).clamp(0, 59) as usize;
         let face_idx = fx + fy * 60 + fz * 60 * 72;
-        assert_eq!(read_f32(&out_buf, vox_offset, face_idx), 0.0, "face-center voxel must be zeroed");
+        assert_eq!(
+            read_f32(&out_buf, vox_offset, face_idx),
+            0.0,
+            "face-center voxel must be zeroed"
+        );
         // Posterior brain voxel (most posterior plane, central x/z) must be
         // preserved by the mask.
         let post_idx = 30 + 0 * 60 + 30 * 60 * 72;
-        assert_eq!(read_f32(&out_buf, vox_offset, post_idx), 1.0, "posterior brain voxel must be preserved");
+        assert_eq!(
+            read_f32(&out_buf, vox_offset, post_idx),
+            1.0,
+            "posterior brain voxel must be preserved"
+        );
     }
 }

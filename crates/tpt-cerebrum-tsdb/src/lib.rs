@@ -64,9 +64,9 @@ pub enum CompressionType {
     Lz4,
     Zstd,
     Snap,
-    Delta,        // Delta encoding for timestamps
-    Gorilla,      // Gorilla-style compression for values
-    PhysioDelta,  // Domain-specific for physiological waveforms
+    Delta,       // Delta encoding for timestamps
+    Gorilla,     // Gorilla-style compression for values
+    PhysioDelta, // Domain-specific for physiological waveforms
 }
 
 impl Default for CompressionType {
@@ -94,10 +94,10 @@ impl fmt::Display for CompressionType {
 pub struct ChannelMetadata {
     pub id: String,
     pub name: String,
-    pub unit: String,                    // e.g., "uV", "mV", "Hz"
-    pub sample_rate: f64,                // Samples per second
-    pub montage: Option<String>,         // Electrode montage reference
-    pub location: Option<[f32; 3]>,      // MNI coordinates
+    pub unit: String,               // e.g., "uV", "mV", "Hz"
+    pub sample_rate: f64,           // Samples per second
+    pub montage: Option<String>,    // Electrode montage reference
+    pub location: Option<[f32; 3]>, // MNI coordinates
     pub channel_type: ChannelType,
     pub custom: AHashMap<String, String>,
 }
@@ -140,7 +140,7 @@ pub struct TimeSeriesChunk {
     pub sample_count: usize,
     pub channels: Vec<ChannelData>,
     pub compression: CompressionType,
-    pub checksum: String,                // Blake3 of uncompressed data
+    pub checksum: String, // Blake3 of uncompressed data
     pub created_at: DateTime<Utc>,
 }
 
@@ -148,8 +148,8 @@ pub struct TimeSeriesChunk {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelData {
     pub channel_id: String,
-    pub timestamps: Vec<i64>,            // Unix nanoseconds (delta-encoded in storage)
-    pub values: Vec<f32>,                // Sample values
+    pub timestamps: Vec<i64>, // Unix nanoseconds (delta-encoded in storage)
+    pub values: Vec<f32>,     // Sample values
     pub compression: CompressionType,
     pub compressed_size: usize,
     pub uncompressed_size: usize,
@@ -163,8 +163,8 @@ pub struct AggregateView {
     pub channel_id: String,
     pub aggregation: AggregationType,
     pub window_ms: u64,
-    pub timestamps: Vec<i64>,            // Window start times
-    pub values: Vec<f32>,                // Aggregated values
+    pub timestamps: Vec<i64>, // Window start times
+    pub values: Vec<f32>,     // Aggregated values
     pub created_at: DateTime<Utc>,
 }
 
@@ -183,21 +183,21 @@ pub enum AggregationType {
 #[derive(Debug, Clone)]
 pub struct TsdbConfig {
     pub data_dir: PathBuf,
-    pub chunk_duration_ms: u64,          // Duration of each chunk
-    pub target_chunk_size: usize,        // Target uncompressed bytes per chunk
+    pub chunk_duration_ms: u64,   // Duration of each chunk
+    pub target_chunk_size: usize, // Target uncompressed bytes per chunk
     pub compression: CompressionType,
     pub compression_level: i32,
     pub flush_interval: Duration,
     pub max_chunks_in_memory: usize,
     pub enable_aggregate_views: bool,
-    pub aggregate_windows_ms: Vec<u64>,  // e.g., [100, 1000, 10000] for 100ms, 1s, 10s
+    pub aggregate_windows_ms: Vec<u64>, // e.g., [100, 1000, 10000] for 100ms, 1s, 10s
 }
 
 impl Default for TsdbConfig {
     fn default() -> Self {
         Self {
             data_dir: PathBuf::from("./data/tsdb"),
-            chunk_duration_ms: 1000,     // 1 second chunks
+            chunk_duration_ms: 1000,            // 1 second chunks
             target_chunk_size: 4 * 1024 * 1024, // 4MB
             compression: CompressionType::Lz4,
             compression_level: 3,
@@ -281,7 +281,11 @@ impl TimeSeriesDb {
     pub fn register_channel(&self, metadata: ChannelMetadata) -> Result<()> {
         let mut channels = self.channels.write();
         if channels.contains_key(&metadata.id) {
-            return Err(TsdbError::ChannelExists(format!("Channel already exists: {}", metadata.id)).into());
+            return Err(TsdbError::ChannelExists(format!(
+                "Channel already exists: {}",
+                metadata.id
+            ))
+            .into());
         }
         channels.insert(metadata.id.clone(), metadata);
         Ok(())
@@ -301,7 +305,9 @@ impl TimeSeriesDb {
     pub fn start_write(&self, subject_id: String, session_id: String) -> Result<WriteSession> {
         let mut buffer = self.write_buffer.lock();
         if buffer.is_some() {
-            return Err(TsdbError::ConfigError("Write session already in progress".to_string()).into());
+            return Err(
+                TsdbError::ConfigError("Write session already in progress".to_string()).into()
+            );
         }
 
         let chunk_buffer = ChunkBuffer {
@@ -325,28 +331,31 @@ impl TimeSeriesDb {
         values: &[f32],
     ) -> Result<()> {
         let mut buffer = self.write_buffer.lock();
-        let chunk_buffer = buffer.as_mut().ok_or_else(|| TsdbError::ConfigError("No active write session".to_string()))?;
+        let chunk_buffer = buffer
+            .as_mut()
+            .ok_or_else(|| TsdbError::ConfigError("No active write session".to_string()))?;
 
-        let channel_buffer = chunk_buffer.channel_buffers.entry(channel_id.to_string()).or_insert_with(|| {
-            let metadata = self.channels.read().get(channel_id).cloned().unwrap_or_else(|| ChannelMetadata {
-                id: channel_id.to_string(),
-                name: channel_id.to_string(),
-                ..Default::default()
+        let channel_buffer =
+            chunk_buffer.channel_buffers.entry(channel_id.to_string()).or_insert_with(|| {
+                let metadata = self.channels.read().get(channel_id).cloned().unwrap_or_else(|| {
+                    ChannelMetadata {
+                        id: channel_id.to_string(),
+                        name: channel_id.to_string(),
+                        ..Default::default()
+                    }
+                });
+                ChannelBuffer { metadata, timestamps: Vec::new(), values: Vec::new() }
             });
-            ChannelBuffer {
-                metadata,
-                timestamps: Vec::new(),
-                values: Vec::new(),
-            }
-        });
 
         // Validate sample rate consistency
         if !channel_buffer.timestamps.is_empty() && timestamps.len() > 1 {
             let expected_interval = (1_000_000_000.0 / channel_buffer.metadata.sample_rate) as i64;
             let actual_interval = timestamps[1] - timestamps[0];
             if (actual_interval - expected_interval).abs() > expected_interval / 10 {
-                warn!("Sample interval mismatch for channel {}: expected ~{}ns, got {}ns",
-                    channel_id, expected_interval, actual_interval);
+                warn!(
+                    "Sample interval mismatch for channel {}: expected ~{}ns, got {}ns",
+                    channel_id, expected_interval, actual_interval
+                );
             }
         }
 
@@ -355,7 +364,8 @@ impl TimeSeriesDb {
         chunk_buffer.sample_count += timestamps.len();
 
         // Check if we should flush based on chunk duration
-        let elapsed = Utc::now().signed_duration_since(chunk_buffer.start_time).num_milliseconds() as u64;
+        let elapsed =
+            Utc::now().signed_duration_since(chunk_buffer.start_time).num_milliseconds() as u64;
         if elapsed >= self.config.chunk_duration_ms {
             let subject_id = chunk_buffer.subject_id.clone();
             let session_id = chunk_buffer.session_id.clone();
@@ -379,7 +389,8 @@ impl TimeSeriesDb {
     /// Flush the current chunk to disk
     fn flush_chunk(&self) -> Result<()> {
         let mut buffer = self.write_buffer.lock();
-        let chunk_buffer = buffer.take().ok_or_else(|| TsdbError::ConfigError("No chunk to flush".to_string()))?;
+        let chunk_buffer =
+            buffer.take().ok_or_else(|| TsdbError::ConfigError("No chunk to flush".to_string()))?;
 
         if chunk_buffer.channel_buffers.is_empty() {
             return Ok(());
@@ -393,10 +404,8 @@ impl TimeSeriesDb {
         let mut all_values = Vec::new();
 
         for (channel_id, ch_buffer) in chunk_buffer.channel_buffers {
-            let (compressed_timestamps, compressed_values, compression) = self.compress_channel_data(
-                &ch_buffer.timestamps,
-                &ch_buffer.values,
-            )?;
+            let (compressed_timestamps, compressed_values, compression) =
+                self.compress_channel_data(&ch_buffer.timestamps, &ch_buffer.values)?;
 
             let uncompressed_size = ch_buffer.timestamps.len() * 8 + ch_buffer.values.len() * 4;
             let compressed_size = compressed_timestamps.len() + compressed_values.len();
@@ -477,7 +486,8 @@ impl TimeSeriesDb {
             checksum,
         };
 
-        index.by_subject_session
+        index
+            .by_subject_session
             .entry(chunk_buffer.subject_id.clone())
             .or_default()
             .entry(chunk_buffer.session_id.clone())
@@ -490,23 +500,33 @@ impl TimeSeriesDb {
             self.generate_aggregate_views(&chunk)?;
         }
 
-        info!("Flushed chunk {} with {} samples across {} channels",
-            chunk_id, chunk_buffer.sample_count, chunk.channels.len());
+        info!(
+            "Flushed chunk {} with {} samples across {} channels",
+            chunk_id,
+            chunk_buffer.sample_count,
+            chunk.channels.len()
+        );
 
         Ok(())
     }
 
     /// Compress channel data
-    fn compress_channel_data(&self, timestamps: &[i64], values: &[f32]) -> Result<(Vec<i64>, Vec<f32>, CompressionType)> {
+    fn compress_channel_data(
+        &self,
+        timestamps: &[i64],
+        values: &[f32],
+    ) -> Result<(Vec<i64>, Vec<f32>, CompressionType)> {
         match self.config.compression {
-            CompressionType::None => Ok((timestamps.to_vec(), values.to_vec(), CompressionType::None)),
+            CompressionType::None => {
+                Ok((timestamps.to_vec(), values.to_vec(), CompressionType::None))
+            }
             CompressionType::Delta => {
                 // Delta encode timestamps
                 let mut delta_ts = Vec::with_capacity(timestamps.len());
                 if !timestamps.is_empty() {
                     delta_ts.push(timestamps[0]);
                     for i in 1..timestamps.len() {
-                        delta_ts.push(timestamps[i] - timestamps[i-1]);
+                        delta_ts.push(timestamps[i] - timestamps[i - 1]);
                     }
                 }
                 Ok((delta_ts, values.to_vec(), CompressionType::Delta))
@@ -518,7 +538,7 @@ impl TimeSeriesDb {
                     delta_ts.push(timestamps[0]);
                     let mut prev_delta = 0i64;
                     for i in 1..timestamps.len() {
-                        let delta = timestamps[i] - timestamps[i-1];
+                        let delta = timestamps[i] - timestamps[i - 1];
                         let delta_of_delta = delta - prev_delta;
                         delta_ts.push(delta_of_delta);
                         prev_delta = delta;
@@ -529,11 +549,15 @@ impl TimeSeriesDb {
                 if !values.is_empty() {
                     delta_vals.push(values[0].to_bits() as i64);
                     for i in 1..values.len() {
-                        let bits = values[i].to_bits() ^ values[i-1].to_bits();
+                        let bits = values[i].to_bits() ^ values[i - 1].to_bits();
                         delta_vals.push(bits as i64);
                     }
                 }
-                Ok((delta_ts, delta_vals.iter().map(|&b| f32::from_bits(b as u32)).collect(), CompressionType::Gorilla))
+                Ok((
+                    delta_ts,
+                    delta_vals.iter().map(|&b| f32::from_bits(b as u32)).collect(),
+                    CompressionType::Gorilla,
+                ))
             }
             CompressionType::PhysioDelta => {
                 // Domain-specific: physiological signals have predictable patterns
@@ -542,7 +566,7 @@ impl TimeSeriesDb {
                 if !timestamps.is_empty() {
                     delta_ts.push(timestamps[0]);
                     for i in 1..timestamps.len() {
-                        let delta = timestamps[i] - timestamps[i-1];
+                        let delta = timestamps[i] - timestamps[i - 1];
                         // Zigzag encoding for signed integers
                         let encoded = (delta << 1) ^ (delta >> 63);
                         delta_ts.push(encoded);
@@ -554,7 +578,7 @@ impl TimeSeriesDb {
                     pred_vals.push(values[0]);
                     for i in 1..values.len() {
                         // Simple predictor: previous value
-                        let predicted = values[i-1];
+                        let predicted = values[i - 1];
                         let residual = values[i] - predicted;
                         pred_vals.push(residual);
                     }
@@ -578,7 +602,7 @@ impl TimeSeriesDb {
             CompressionType::Delta => {
                 // Reconstruct timestamps from deltas
                 for i in 1..timestamps.len() {
-                    timestamps[i] += timestamps[i-1];
+                    timestamps[i] += timestamps[i - 1];
                 }
                 Ok((timestamps, values))
             }
@@ -588,7 +612,7 @@ impl TimeSeriesDb {
                     let mut prev_delta = 0i64;
                     for i in 1..timestamps.len() {
                         let delta = timestamps[i] + prev_delta;
-                        timestamps[i] = timestamps[i-1] + delta;
+                        timestamps[i] = timestamps[i - 1] + delta;
                         prev_delta = delta;
                     }
                 }
@@ -608,11 +632,11 @@ impl TimeSeriesDb {
                 for i in 1..timestamps.len() {
                     let encoded = timestamps[i];
                     let delta = (encoded >> 1) ^ (-(encoded & 1));
-                    timestamps[i] = timestamps[i-1] + delta;
+                    timestamps[i] = timestamps[i - 1] + delta;
                 }
                 // Reconstruct values from residuals
                 for i in 1..values.len() {
-                    values[i] += values[i-1];
+                    values[i] += values[i - 1];
                 }
                 Ok((timestamps, values))
             }
@@ -629,9 +653,8 @@ impl TimeSeriesDb {
             let (timestamps, values) = self.decompress_channel_data(channel_data)?;
 
             for &window_ms in &self.config.aggregate_windows_ms {
-                let (agg_timestamps, agg_values) = self.aggregate_window(
-                    &timestamps, &values, window_ms, AggregationType::Mean
-                )?;
+                let (agg_timestamps, agg_values) =
+                    self.aggregate_window(&timestamps, &values, window_ms, AggregationType::Mean)?;
 
                 let view = AggregateView {
                     view_id: Uuid::new_v4().to_string(),
@@ -645,8 +668,10 @@ impl TimeSeriesDb {
                 };
 
                 // Save view to disk
-                let view_path = self.config.data_dir.join(format!("{}_{}_{}ms.view",
-                    chunk.chunk_id, channel_data.channel_id, window_ms));
+                let view_path = self.config.data_dir.join(format!(
+                    "{}_{}_{}ms.view",
+                    chunk.chunk_id, channel_data.channel_id, window_ms
+                ));
                 let view_bytes = to_stdvec(&view).context("View serialization")?;
                 std::fs::write(&view_path, &view_bytes).context("View write")?;
             }
@@ -667,10 +692,9 @@ impl TimeSeriesDb {
         }
 
         if window_ms == 0 {
-            return Err(TsdbError::InvalidArgument(
-                "window_ms must be greater than 0".to_string(),
-            )
-            .into());
+            return Err(
+                TsdbError::InvalidArgument("window_ms must be greater than 0".to_string()).into()
+            );
         }
 
         if let AggregationType::Percentile(p) = agg_type {
@@ -761,10 +785,13 @@ impl TimeSeriesDb {
         // make this future `!Send` (which axum handlers require).
         let relevant_chunks: Vec<ChunkMetadata> = {
             let index = self.chunk_index.read();
-            let session_chunks = index.by_subject_session
+            let session_chunks = index
+                .by_subject_session
                 .get(subject_id)
                 .and_then(|s| s.get(session_id))
-                .ok_or_else(|| TsdbError::ChunkNotFound(format!("No data for {}/{}", subject_id, session_id)))?;
+                .ok_or_else(|| {
+                    TsdbError::ChunkNotFound(format!("No data for {}/{}", subject_id, session_id))
+                })?;
 
             session_chunks
                 .iter()
@@ -787,14 +814,19 @@ impl TimeSeriesDb {
 
         for chunk_meta in relevant_chunks {
             let chunk_bytes = tokio::fs::read(&chunk_meta.file_path).await?;
-            let chunk: TimeSeriesChunk = from_bytes(&chunk_bytes).context("Chunk deserialization")?;
+            let chunk: TimeSeriesChunk =
+                from_bytes(&chunk_bytes).context("Chunk deserialization")?;
 
             // Verify checksum
             let mut hasher = Blake3Hasher::new();
             for ch_data in &chunk.channels {
                 let (ts, vals) = self.decompress_channel_data(ch_data)?;
-                for t in &ts { hasher.update(&t.to_le_bytes()); }
-                for v in &vals { hasher.update(&v.to_le_bytes()); }
+                for t in &ts {
+                    hasher.update(&t.to_le_bytes());
+                }
+                for v in &vals {
+                    hasher.update(&v.to_le_bytes());
+                }
             }
             let computed = hex::encode(hasher.finalize().as_bytes());
             if computed != chunk.checksum {
@@ -812,13 +844,16 @@ impl TimeSeriesDb {
                 let start_ns = start_time.timestamp_nanos_opt().unwrap_or(0);
                 let end_ns = end_time.timestamp_nanos_opt().unwrap_or(i64::MAX);
 
-                let filtered: Vec<_> = ts.into_iter().zip(vals)
+                let filtered: Vec<_> = ts
+                    .into_iter()
+                    .zip(vals)
                     .filter(|(t, _)| *t >= start_ns && *t <= end_ns)
                     .collect();
 
                 if !filtered.is_empty() {
                     let (f_ts, f_vals): (Vec<_>, Vec<_>) = filtered.into_iter().unzip();
-                    channel_results.entry(ch_data.channel_id)
+                    channel_results
+                        .entry(ch_data.channel_id)
                         .and_modify(|(existing_ts, existing_vals)| {
                             existing_ts.extend(f_ts.clone());
                             existing_vals.extend(f_vals.clone());
@@ -857,12 +892,14 @@ impl TimeSeriesDb {
     ) -> Result<QueryResult> {
         // Similar to query but loads aggregate views instead of raw chunks
         // For now, fall back to regular query with aggregation
-        let result = self.query(subject_id, session_id, channel_ids, start_time, end_time, true).await?;
+        let result =
+            self.query(subject_id, session_id, channel_ids, start_time, end_time, true).await?;
 
         // Apply aggregation to results
         let mut agg_channels = AHashMap::new();
         for (ch_id, (ts, vals)) in result.channels {
-            let (agg_ts, agg_vals) = self.aggregate_window(&ts, &vals, window_ms, AggregationType::Mean)?;
+            let (agg_ts, agg_vals) =
+                self.aggregate_window(&ts, &vals, window_ms, AggregationType::Mean)?;
             agg_channels.insert(ch_id, (agg_ts, agg_vals));
         }
 
@@ -887,7 +924,8 @@ impl TimeSeriesDb {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("chunk") {
                 let chunk_bytes = tokio::fs::read(&path).await?;
-                let chunk: TimeSeriesChunk = from_bytes(&chunk_bytes).context("Chunk deserialization")?;
+                let chunk: TimeSeriesChunk =
+                    from_bytes(&chunk_bytes).context("Chunk deserialization")?;
 
                 let metadata = ChunkMetadata {
                     chunk_id: chunk.chunk_id.clone(),
@@ -910,7 +948,8 @@ impl TimeSeriesDb {
         // held while the guard is alive).
         let mut index = self.chunk_index.write();
         for metadata in loaded {
-            index.by_subject_session
+            index
+                .by_subject_session
                 .entry(metadata.subject_id.clone())
                 .or_default()
                 .entry(metadata.session_id.clone())
@@ -1080,7 +1119,8 @@ mod tests {
             sample_rate: 1000.0,
             channel_type: ChannelType::Eeg,
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
 
         db.register_channel(ChannelMetadata {
             id: "ch2".to_string(),
@@ -1089,7 +1129,8 @@ mod tests {
             sample_rate: 1000.0,
             channel_type: ChannelType::Eeg,
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
 
         // Write data
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
@@ -1112,7 +1153,17 @@ mod tests {
         let start = Utc::now() - chrono::Duration::seconds(10);
         let end = Utc::now() + chrono::Duration::seconds(10);
 
-        let result = db.query("subject_001", "session_001", &["ch1".to_string(), "ch2".to_string()], start, end, false).await.unwrap();
+        let result = db
+            .query(
+                "subject_001",
+                "session_001",
+                &["ch1".to_string(), "ch2".to_string()],
+                start,
+                end,
+                false,
+            )
+            .await
+            .unwrap();
 
         assert_eq!(result.channel_count(), 2);
         assert!(result.total_samples() > 0);
@@ -1139,7 +1190,8 @@ mod tests {
             name: "Channel 1".to_string(),
             sample_rate: 1000.0,
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
@@ -1155,7 +1207,10 @@ mod tests {
         let start = Utc::now() - chrono::Duration::seconds(10);
         let end = Utc::now() + chrono::Duration::seconds(10);
 
-        let result = db.query("subject_001", "session_001", &["ch1".to_string()], start, end, false).await.unwrap();
+        let result = db
+            .query("subject_001", "session_001", &["ch1".to_string()], start, end, false)
+            .await
+            .unwrap();
 
         let (ts, vals) = result.get_channel("ch1").unwrap();
         assert_eq!(ts.len(), 100);
@@ -1183,7 +1238,8 @@ mod tests {
             name: "Channel 1".to_string(),
             sample_rate: 1000.0,
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
@@ -1200,7 +1256,10 @@ mod tests {
         let end = Utc::now() + chrono::Duration::seconds(10);
 
         // Query with aggregation
-        let result = db.query_aggregate("subject_001", "session_001", &["ch1".to_string()], start, end, 100).await.unwrap();
+        let result = db
+            .query_aggregate("subject_001", "session_001", &["ch1".to_string()], start, end, 100)
+            .await
+            .unwrap();
 
         let (ts, vals) = result.get_channel("ch1").unwrap();
         // Should have ~20 windows (2 seconds / 100ms)
@@ -1224,12 +1283,15 @@ mod tests {
             name: "Channel 1".to_string(),
             sample_rate: 1000.0,
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
         let base_time = Utc::now();
-        let timestamps: Vec<i64> = (0..1000).map(|i| (base_time + chrono::Duration::milliseconds(i)).timestamp_nanos_opt().unwrap()).collect();
+        let timestamps: Vec<i64> = (0..1000)
+            .map(|i| (base_time + chrono::Duration::milliseconds(i)).timestamp_nanos_opt().unwrap())
+            .collect();
         let values: Vec<f32> = vec![1.0; 1000];
 
         session.write("ch1", &timestamps, &values).unwrap();
@@ -1240,7 +1302,10 @@ mod tests {
         let start = base_time + chrono::Duration::milliseconds(250);
         let end = base_time + chrono::Duration::milliseconds(750);
 
-        let result = db.query("subject_001", "session_001", &["ch1".to_string()], start, end, false).await.unwrap();
+        let result = db
+            .query("subject_001", "session_001", &["ch1".to_string()], start, end, false)
+            .await
+            .unwrap();
 
         let (ts, _) = result.get_channel("ch1").unwrap();
         // Should have ~500 samples
@@ -1255,13 +1320,13 @@ mod tests {
         // Delta encode
         let mut delta_ts = vec![timestamps[0]];
         for i in 1..timestamps.len() {
-            delta_ts.push(timestamps[i] - timestamps[i-1]);
+            delta_ts.push(timestamps[i] - timestamps[i - 1]);
         }
 
         // Decode
         let mut decoded = vec![delta_ts[0]];
         for i in 1..delta_ts.len() {
-            decoded.push(decoded[i-1] + delta_ts[i]);
+            decoded.push(decoded[i - 1] + delta_ts[i]);
         }
 
         assert_eq!(decoded, timestamps);
@@ -1312,10 +1377,12 @@ mod tests {
                 sample_rate: SAMPLE_RATE as f64,
                 channel_type: ChannelType::Eeg,
                 ..Default::default()
-            }).unwrap();
+            })
+            .unwrap();
         }
 
-        let session = db.start_write("subject_load".to_string(), "session_load".to_string()).unwrap();
+        let session =
+            db.start_write("subject_load".to_string(), "session_load".to_string()).unwrap();
 
         // Anchor timestamps to the present so the query window (now ± 10s) overlaps
         // the data. Using epoch-relative ns (as the older tests did) puts the data
@@ -1354,7 +1421,8 @@ mod tests {
         // Round-trip correctness: query the full range and recompute the value sum.
         let q_start = Utc::now() - chrono::Duration::seconds(10);
         let q_end = Utc::now() + chrono::Duration::seconds(10);
-        let result = db.query("subject_load", "session_load", &[], q_start, q_end, false).await.unwrap();
+        let result =
+            db.query("subject_load", "session_load", &[], q_start, q_end, false).await.unwrap();
 
         assert_eq!(result.channel_count(), CHANNELS);
         assert_eq!(result.total_samples(), TOTAL_SAMPLES, "all samples must be queryable");
@@ -1409,10 +1477,8 @@ mod tests {
 
         let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
         let end = DateTime::<Utc>::from_timestamp_nanos(t + 1_000_000);
-        let result = db
-            .query("subj", "sess", &["ch0".to_string()], start, end, true)
-            .await
-            .unwrap();
+        let result =
+            db.query("subj", "sess", &["ch0".to_string()], start, end, true).await.unwrap();
         let (_, vals) = &result.channels["ch0"];
         assert_eq!(vals.len(), 20, "all 20 samples must survive the mid-session flush");
     }
@@ -1422,10 +1488,7 @@ mod tests {
     #[tokio::test]
     async fn test_aggregate_rejects_zero_window() {
         let dir = tempdir().unwrap();
-        let config = TsdbConfig {
-            data_dir: dir.path().to_path_buf(),
-            ..Default::default()
-        };
+        let config = TsdbConfig { data_dir: dir.path().to_path_buf(), ..Default::default() };
         let db = TimeSeriesDb::new(config).await.unwrap();
         db.register_channel(ChannelMetadata {
             id: "ch0".to_string(),
@@ -1439,16 +1502,12 @@ mod tests {
 
         let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
         let session = db.start_write("subj".to_string(), "sess".to_string()).unwrap();
-        session
-            .write("ch0", &[base_ns, base_ns + 1_000_000], &[1.0f32, 2.0f32])
-            .unwrap();
+        session.write("ch0", &[base_ns, base_ns + 1_000_000], &[1.0f32, 2.0f32]).unwrap();
         session.commit().unwrap();
 
         let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
         let end = DateTime::<Utc>::from_timestamp_nanos(base_ns + 2_000_000);
-        let result = db
-            .query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0)
-            .await;
+        let result = db.query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0).await;
         assert!(result.is_err(), "zero window_ms must error, not panic");
     }
 }

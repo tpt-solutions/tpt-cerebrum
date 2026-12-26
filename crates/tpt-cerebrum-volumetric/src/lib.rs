@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile;
 use thiserror::Error;
-use tokio::fs::File;
 use tokio::fs;
+use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
@@ -82,11 +82,11 @@ pub struct VolumetricMetadata {
     pub subject_id: String,
     pub session_id: String,
     pub format: VolumetricFormat,
-    pub modality: String,                // e.g., "T1w", "T2w", "fMRI", "DTI", "PET"
-    pub shape: [usize; 3],               // Voxel dimensions [x, y, z]
-    pub voxel_size: [f32; 3],            // mm per voxel [x, y, z]
-    pub affine: [[f32; 4]; 4],           // Voxel-to-world (MNI152) transform
-    pub checksum: String,                // Blake3 of raw data
+    pub modality: String,      // e.g., "T1w", "T2w", "fMRI", "DTI", "PET"
+    pub shape: [usize; 3],     // Voxel dimensions [x, y, z]
+    pub voxel_size: [f32; 3],  // mm per voxel [x, y, z]
+    pub affine: [[f32; 4]; 4], // Voxel-to-world (MNI152) transform
+    pub checksum: String,      // Blake3 of raw data
     pub size_bytes: u64,
     pub stored_at: DateTime<Utc>,
     pub custom: HashMap<String, String>,
@@ -101,7 +101,7 @@ pub struct ZarrArrayMetadata {
     pub dtype: String,
     pub compressor: Option<ZarrCompressor>,
     pub fill_value: f32,
-    pub order: String,                   // "C" or "F"
+    pub order: String, // "C" or "F"
     pub dimension_separator: Option<String>,
 }
 
@@ -115,12 +115,12 @@ pub struct ZarrCompressor {
 #[derive(Debug, Clone)]
 pub struct VolumetricConfig {
     pub bucket: String,
-    pub endpoint: Option<String>,        // For MinIO/local S3
+    pub endpoint: Option<String>, // For MinIO/local S3
     pub region: String,
     pub access_key: Option<String>,
     pub secret_key: Option<String>,
     pub use_ssl: bool,
-    pub zarr_chunk_size: [usize; 3],     // Default chunk dimensions
+    pub zarr_chunk_size: [usize; 3], // Default chunk dimensions
     pub zarr_compression: ZarrCompressor,
 }
 
@@ -134,10 +134,7 @@ impl Default for VolumetricConfig {
             secret_key: Some("minioadmin".to_string()),
             use_ssl: false,
             zarr_chunk_size: [64, 64, 64],
-            zarr_compression: ZarrCompressor {
-                id: "blosc".to_string(),
-                level: Some(5),
-            },
+            zarr_compression: ZarrCompressor { id: "blosc".to_string(), level: Some(5) },
         }
     }
 }
@@ -163,16 +160,20 @@ impl VolumetricStore {
             .access_key
             .clone()
             .or_else(|| std::env::var("AWS_ACCESS_KEY_ID").ok())
-            .ok_or_else(|| VolumetricError::ConfigError(
-                "S3 access key not set (access_key or AWS_ACCESS_KEY_ID)".to_string(),
-            ))?;
+            .ok_or_else(|| {
+                VolumetricError::ConfigError(
+                    "S3 access key not set (access_key or AWS_ACCESS_KEY_ID)".to_string(),
+                )
+            })?;
         let secret_key = config
             .secret_key
             .clone()
             .or_else(|| std::env::var("AWS_SECRET_ACCESS_KEY").ok())
-            .ok_or_else(|| VolumetricError::ConfigError(
-                "S3 secret key not set (secret_key or AWS_SECRET_ACCESS_KEY)".to_string(),
-            ))?;
+            .ok_or_else(|| {
+                VolumetricError::ConfigError(
+                    "S3 secret key not set (secret_key or AWS_SECRET_ACCESS_KEY)".to_string(),
+                )
+            })?;
         let s3 = S3Client::new(&endpoint, &config.region, &access_key, &secret_key)?;
 
         // Create the bucket if it does not exist. An existing bucket is not an error here.
@@ -188,12 +189,7 @@ impl VolumetricStore {
             Arc::new(object_store::memory::InMemory::new())
         };
 
-        let store = Self {
-            config,
-            s3,
-            object_store,
-            metadata_index: RwLock::new(HashMap::new()),
-        };
+        let store = Self { config, s3, object_store, metadata_index: RwLock::new(HashMap::new()) };
 
         // Load existing metadata
         store.load_metadata().await?;
@@ -253,10 +249,19 @@ impl VolumetricStore {
 
     /// Download a volumetric file
     pub async fn download(&self, object_id: &str, dest_path: &Path) -> Result<()> {
-        let metadata = self.metadata_index.read().get(object_id).cloned()
+        let metadata = self
+            .metadata_index
+            .read()
+            .get(object_id)
+            .cloned()
             .ok_or_else(|| VolumetricError::NotFound(object_id.to_string()))?;
 
-        let key = BucketLayout::raw_key(&metadata.subject_id, &metadata.session_id, object_id, metadata.format);
+        let key = BucketLayout::raw_key(
+            &metadata.subject_id,
+            &metadata.session_id,
+            object_id,
+            metadata.format,
+        );
 
         let data = self.s3.get_object(&self.config.bucket, &key).await?;
 
@@ -266,7 +271,8 @@ impl VolumetricStore {
             return Err(VolumetricError::ChecksumMismatch {
                 expected: metadata.checksum,
                 actual: computed,
-            }.into());
+            }
+            .into());
         }
 
         tokio::fs::write(dest_path, &data).await?;
@@ -279,17 +285,28 @@ impl VolumetricStore {
     }
 
     /// List objects for a subject/session
-    pub fn list_objects(&self, subject_id: &str, session_id: Option<&str>) -> Vec<VolumetricMetadata> {
+    pub fn list_objects(
+        &self,
+        subject_id: &str,
+        session_id: Option<&str>,
+    ) -> Vec<VolumetricMetadata> {
         let index = self.metadata_index.read();
-        index.values()
-            .filter(|m| m.subject_id == subject_id && session_id.map_or(true, |s| m.session_id == s))
+        index
+            .values()
+            .filter(|m| {
+                m.subject_id == subject_id && session_id.map_or(true, |s| m.session_id == s)
+            })
             .cloned()
             .collect()
     }
 
     /// Convert to Zarr format for chunked access
     pub async fn convert_to_zarr(&self, object_id: &str) -> Result<String> {
-        let metadata = self.metadata_index.read().get(object_id).cloned()
+        let metadata = self
+            .metadata_index
+            .read()
+            .get(object_id)
+            .cloned()
             .ok_or_else(|| VolumetricError::NotFound(object_id.to_string()))?;
 
         if metadata.format == VolumetricFormat::Zarr {
@@ -317,7 +334,8 @@ impl VolumetricStore {
 
         // Create Zarr array
         let zarr_id = Uuid::new_v4().to_string();
-        let zarr_key = BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, &zarr_id);
+        let zarr_key =
+            BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, &zarr_id);
 
         // Write Zarr metadata
         let zarr_meta = ZarrArrayMetadata {
@@ -335,7 +353,11 @@ impl VolumetricStore {
         self.s3
             .put_object(
                 &self.config.bucket,
-                &BucketLayout::zarr_array_meta_key(&metadata.subject_id, &metadata.session_id, &zarr_id),
+                &BucketLayout::zarr_array_meta_key(
+                    &metadata.subject_id,
+                    &metadata.session_id,
+                    &zarr_id,
+                ),
                 Bytes::from(meta_json),
             )
             .await?;
@@ -366,14 +388,21 @@ impl VolumetricStore {
         y_range: (usize, usize),
         z_range: (usize, usize),
     ) -> Result<Vec<f32>> {
-        let metadata = self.metadata_index.read().get(object_id).cloned()
+        let metadata = self
+            .metadata_index
+            .read()
+            .get(object_id)
+            .cloned()
             .ok_or_else(|| VolumetricError::NotFound(object_id.to_string()))?;
 
         if metadata.format != VolumetricFormat::Zarr {
-            return Err(VolumetricError::InvalidFormat("Object is not in Zarr format".to_string()).into());
+            return Err(
+                VolumetricError::InvalidFormat("Object is not in Zarr format".to_string()).into()
+            );
         }
 
-        let zarr_key = BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, object_id);
+        let zarr_key =
+            BucketLayout::zarr_root(&metadata.subject_id, &metadata.session_id, object_id);
 
         // Calculate which chunks we need
         let chunk_size = self.config.zarr_chunk_size;
@@ -381,7 +410,11 @@ impl VolumetricStore {
         let chunks_y = (y_range.0 / chunk_size[1])..=(y_range.1 / chunk_size[1]);
         let chunks_z = (z_range.0 / chunk_size[2])..=(z_range.1 / chunk_size[2]);
 
-        let mut result = vec![0.0f32; (x_range.1 - x_range.0) * (y_range.1 - y_range.0) * (z_range.1 - z_range.0)];
+        let mut result =
+            vec![
+                0.0f32;
+                (x_range.1 - x_range.0) * (y_range.1 - y_range.0) * (z_range.1 - z_range.0)
+            ];
 
         for cx in chunks_x {
             for cy in chunks_y.clone() {
@@ -422,53 +455,68 @@ impl VolumetricStore {
                 // Full NIfTI parsing would require compatible nifti crate API
                 let shape = [256, 256, 128]; // Default shape
                 let voxel_size = [1.0, 1.0, 1.0];
-                let affine = [[1.0, 0.0, 0.0, 0.0],
-                              [0.0, 1.0, 0.0, 0.0],
-                              [0.0, 0.0, 1.0, 0.0],
-                              [0.0, 0.0, 0.0, 1.0]];
+                let affine = [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
                 Ok((shape, voxel_size, affine))
             }
             VolumetricFormat::Dicom | VolumetricFormat::DicomDir => {
                 // Simplified DICOM parsing
                 let shape = [512, 512, 100];
                 let voxel_size = [1.0, 1.0, 1.0];
-                let affine = [[1.0, 0.0, 0.0, 0.0],
-                              [0.0, 1.0, 0.0, 0.0],
-                              [0.0, 0.0, 1.0, 0.0],
-                              [0.0, 0.0, 0.0, 1.0]];
+                let affine = [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
                 Ok((shape, voxel_size, affine))
             }
             VolumetricFormat::Minc => {
                 Err(VolumetricError::InvalidFormat("MINC not yet implemented".to_string()).into())
             }
             VolumetricFormat::Zarr => {
-                Err(VolumetricError::InvalidFormat("Zarr metadata loaded from .zarray".to_string()).into())
+                Err(VolumetricError::InvalidFormat("Zarr metadata loaded from .zarray".to_string())
+                    .into())
             }
         }
     }
 
     /// Extract affine transform from NIfTI (simplified)
-    fn extract_nifti_affine(&self, _nifti: &dyn NiftiObject<Volume = f32>) -> Result<[[f32; 4]; 4]> {
+    fn extract_nifti_affine(
+        &self,
+        _nifti: &dyn NiftiObject<Volume = f32>,
+    ) -> Result<[[f32; 4]; 4]> {
         // Return identity matrix for now
-        Ok([[1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0]])
+        Ok([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
     }
 
     /// Parse DICOM series metadata (simplified)
-    async fn parse_dicom_metadata(&self, _path: &Path) -> Result<([usize; 3], [f32; 3], [[f32; 4]; 4])> {
+    async fn parse_dicom_metadata(
+        &self,
+        _path: &Path,
+    ) -> Result<([usize; 3], [f32; 3], [[f32; 4]; 4])> {
         let shape = [512, 512, 100];
         let voxel_size = [1.0, 1.0, 1.0];
-        let affine = [[1.0, 0.0, 0.0, 0.0],
-                      [0.0, 1.0, 0.0, 0.0],
-                      [0.0, 0.0, 1.0, 0.0],
-                      [0.0, 0.0, 0.0, 1.0]];
+        let affine = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
         Ok((shape, voxel_size, affine))
     }
 
     /// Write Zarr chunks
-    async fn write_zarr_chunks(&self, zarr_key: &str, data: &[f32], shape: &[usize; 3]) -> Result<()> {
+    async fn write_zarr_chunks(
+        &self,
+        zarr_key: &str,
+        data: &[f32],
+        shape: &[usize; 3],
+    ) -> Result<()> {
         let chunk_size = self.config.zarr_chunk_size;
         let nx = (shape[0] + chunk_size[0] - 1) / chunk_size[0];
         let ny = (shape[1] + chunk_size[1] - 1) / chunk_size[1];
@@ -498,7 +546,9 @@ impl VolumetricStore {
                     let compressed = self.compress_zarr_chunk(&chunk_data)?;
 
                     let chunk_key = format!("{}/{}/{}/{}", zarr_key, cx, cy, cz);
-                    self.s3.put_object(&self.config.bucket, &chunk_key, Bytes::from(compressed)).await?;
+                    self.s3
+                        .put_object(&self.config.bucket, &chunk_key, Bytes::from(compressed))
+                        .await?;
                 }
             }
         }
@@ -527,7 +577,10 @@ impl VolumetricStore {
                 use flate2::write::GzEncoder;
                 use flate2::Compression;
                 use std::io::Write;
-                let mut encoder = GzEncoder::new(Vec::new(), Compression::new(self.config.zarr_compression.level.unwrap_or(6) as u32));
+                let mut encoder = GzEncoder::new(
+                    Vec::new(),
+                    Compression::new(self.config.zarr_compression.level.unwrap_or(6) as u32),
+                );
                 encoder.write_all(&bytes)?;
                 Ok(encoder.finish()?)
             }
@@ -568,7 +621,11 @@ impl VolumetricStore {
 
     /// Persist metadata to storage
     async fn persist_metadata(&self, metadata: &VolumetricMetadata) -> Result<()> {
-        let key = BucketLayout::raw_meta_key(&metadata.subject_id, &metadata.session_id, &metadata.object_id);
+        let key = BucketLayout::raw_meta_key(
+            &metadata.subject_id,
+            &metadata.session_id,
+            &metadata.object_id,
+        );
         let json = serde_json::to_vec(metadata)?;
         self.s3.put_object(&self.config.bucket, &key, Bytes::from(json)).await?;
         Ok(())
@@ -593,26 +650,17 @@ impl BucketLayout {
     pub const ZARR_PREFIX: &'static str = "zarr";
     pub const META_SUFFIX: &'static str = ".meta.json";
 
-    pub fn raw_key(subject: &str, session: &str, object_id: &str, format: VolumetricFormat) -> String {
-        format!(
-            "{}/{}/{}/{}.{}",
-            subject,
-            session,
-            Self::RAW_PREFIX,
-            object_id,
-            format.extension()
-        )
+    pub fn raw_key(
+        subject: &str,
+        session: &str,
+        object_id: &str,
+        format: VolumetricFormat,
+    ) -> String {
+        format!("{}/{}/{}/{}.{}", subject, session, Self::RAW_PREFIX, object_id, format.extension())
     }
 
     pub fn raw_meta_key(subject: &str, session: &str, object_id: &str) -> String {
-        format!(
-            "{}/{}/{}/{}{}",
-            subject,
-            session,
-            Self::RAW_PREFIX,
-            object_id,
-            Self::META_SUFFIX
-        )
+        format!("{}/{}/{}/{}{}", subject, session, Self::RAW_PREFIX, object_id, Self::META_SUFFIX)
     }
 
     pub fn zarr_root(subject: &str, session: &str, zarr_id: &str) -> String {
@@ -628,14 +676,7 @@ impl BucketLayout {
     }
 
     pub fn zarr_meta_key(subject: &str, session: &str, zarr_id: &str) -> String {
-        format!(
-            "{}/{}/{}/{}{}",
-            subject,
-            session,
-            Self::ZARR_PREFIX,
-            zarr_id,
-            Self::META_SUFFIX
-        )
+        format!("{}/{}/{}/{}{}", subject, session, Self::ZARR_PREFIX, zarr_id, Self::META_SUFFIX)
     }
 }
 
@@ -689,10 +730,7 @@ mod tests {
             BucketLayout::zarr_array_meta_key("subj01", "ses1", "z1"),
             "subj01/ses1/zarr/z1/.zarray"
         );
-        assert_eq!(
-            BucketLayout::zarr_chunk_key(&zroot, 2, 3, 4),
-            "subj01/ses1/zarr/z1/2/3/4"
-        );
+        assert_eq!(BucketLayout::zarr_chunk_key(&zroot, 2, 3, 4), "subj01/ses1/zarr/z1/2/3/4");
         assert_eq!(
             BucketLayout::zarr_meta_key("subj01", "ses1", "z1"),
             "subj01/ses1/zarr/z1.meta.json"
