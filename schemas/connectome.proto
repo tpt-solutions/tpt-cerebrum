@@ -1,5 +1,8 @@
 syntax = "proto3";
 
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
 package tpt.cerebrum.connectome;
 
 option go_package = "github.com/tpt-solutions/tpt-cerebrum/schemas/connectome;connectome";
