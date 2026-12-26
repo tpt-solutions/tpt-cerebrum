@@ -1,6 +1,8 @@
 // deck.gl 8.9 ships its typings through a separate path that is not resolved
 // under `moduleResolution: bundler` in this checkout. These ambient module
 // declarations let the build proceed; the runtime contract is unchanged.
+// The stubs are intentionally loose, so `any` is allowed in this file only.
+/* eslint-disable @typescript-eslint/no-explicit-any */
 declare module '@deck.gl/react' {
   const DeckGL: any;
   export default DeckGL;

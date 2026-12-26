@@ -12,13 +12,13 @@ import {
 } from 'recharts';
 import { SpatialScatter, type SpatialSpot } from '@/components/SpatialScatter';
 
+const mockGenes = ['GAD1', 'SLC17A7', 'AQP4', 'MOG', 'PDGFRA', 'CLDN5', 'THY1', 'SNAP25'];
+const mockClusters = ['Excitatory L2/3', 'Excitatory L4', 'Excitatory L5/6', 'Inhibitory', 'Astrocytes', 'Oligodendrocytes', 'OPCs', 'Endothelial', 'Microglia'];
+
 export function SpatialTranscriptomicsViewer() {
   const [viewMode, setViewMode] = useState<'tissue' | 'umap' | 'genes'>('tissue');
   const [selectedGene, setSelectedGene] = useState('');
   const [selectedCluster, setSelectedCluster] = useState<string | null>(null);
-
-  const mockGenes = ['GAD1', 'SLC17A7', 'AQP4', 'MOG', 'PDGFRA', 'CLDN5', 'THY1', 'SNAP25'];
-  const mockClusters = ['Excitatory L2/3', 'Excitatory L4', 'Excitatory L5/6', 'Inhibitory', 'Astrocytes', 'Oligodendrocytes', 'OPCs', 'Endothelial', 'Microglia'];
 
   // Deterministic 3D spatial spots (tissue coordinates) with per-gene expression
   // so the 3D viewer and the UMAP embedding are stable per gene/cluster selection.

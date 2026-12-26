@@ -71,7 +71,7 @@ export function EphysDeckViewer({ channels, sampleRate, startSec, endSec, spikeT
       }
     });
     return { segments: segs, laneCenters };
-  }, [channels, sampleRate, startSec, endSec, samplesPerChannel]);
+  }, [channels, startSec, duration, samplesPerChannel]);
 
   const spikes = useMemo(() => {
     if (!spikeTimes || spikeTimes.length === 0) return [];
