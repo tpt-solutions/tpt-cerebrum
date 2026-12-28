@@ -201,7 +201,10 @@ mod tests {
         b.row_hash = "deadbeef".to_string();
         b.outcome = "tampered".to_string();
 
-        let report = FederatedAuditReconciler::reconcile_events(&[a.clone()], &[b.clone()]);
+        let report = FederatedAuditReconciler::reconcile_events(
+            std::slice::from_ref(&a),
+            std::slice::from_ref(&b),
+        );
         assert!(!report.consistent);
         assert_eq!(report.divergent_hashes.len(), 1);
         assert_eq!(report.divergent_hashes[0].0, 1);

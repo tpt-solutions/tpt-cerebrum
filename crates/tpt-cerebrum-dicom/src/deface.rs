@@ -178,7 +178,7 @@ fn mni_bbox(affine: &Matrix4<f32>, nx: usize, ny: usize, nz: usize) -> ([f32; 3]
     for &ix in &[0, nx.saturating_sub(1)] {
         for &iy in &[0, ny.saturating_sub(1)] {
             for &iz in &[0, nz.saturating_sub(1)] {
-                let p = transform_point(&affine, [ix as f32, iy as f32, iz as f32]);
+                let p = transform_point(affine, [ix as f32, iy as f32, iz as f32]);
                 for k in 0..3 {
                     cmin[k] = cmin[k].min(p[k]);
                     cmax[k] = cmax[k].max(p[k]);
@@ -296,7 +296,7 @@ mod tests {
         );
         // Posterior brain voxel (most posterior plane, central x/z) must be
         // preserved by the mask.
-        let post_idx = 30 + 0 * 60 + 30 * 60 * 72;
+        let post_idx = 30 + 30 * 60 * 72;
         assert_eq!(
             read_f32(&out_buf, vox_offset, post_idx),
             1.0,

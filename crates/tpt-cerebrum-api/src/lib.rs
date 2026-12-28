@@ -14,19 +14,15 @@ use crate::web::{
     get, post, App, AppOptions, Extension, HeaderMap, IntoResponse, Json, Path, Query, Request,
     Response, Router, State, StatusCode,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use tpt_cerebrum_audit::{
-    create_audit_event, query_fingerprint, AuditEvent, AuditLedger, AuditOutcome,
-};
+use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome};
 use tpt_cerebrum_capability::{Action, CapabilityVerifier, ResourceClass, Scope};
 use tpt_cerebrum_chronos::{
-    ChronosModule, ErpConfig, ErpResult, LfpAnalysisConfig, LfpAnalysisResult, SpikeSortingConfig,
-    SpikeSortingResult,
+    ChronosModule, ErpResult, LfpAnalysisResult, SpikeSortingResult,
 };
 use tpt_cerebrum_connectome_store::{
     ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics as StoreGraphMetrics,
@@ -38,10 +34,7 @@ use tpt_cerebrum_cytos::{
     SpatialFormat, SpatialTranscriptomicsData,
 };
 use tpt_cerebrum_federation::{FederatedAuditReconciler, ReconciliationReport};
-use tpt_cerebrum_nexus::{
-    FunctionalConnectivityConfig, FunctionalConnectivityResult, NexusModule, TractographyConfig,
-    TractographyResult,
-};
+use tpt_cerebrum_nexus::{FunctionalConnectivityResult, NexusModule, TractographyResult};
 use tpt_cerebrum_soma::{
     MockSomaClient, SomaClient, SomaCrossScaleQuery, SomaRequest, SomaResponse,
 };
@@ -115,7 +108,7 @@ impl AppState {
             capability_verifier,
             audit_ledger,
             config: ApiConfig::default(),
-            soma_client: Arc::new(MockSomaClient::default()),
+            soma_client: Arc::new(MockSomaClient),
         }
     }
 }
@@ -290,7 +283,7 @@ async fn issue_token(
         Action::from_str(&payload.action).unwrap_or(Action::Read),
         payload.cohort.clone(),
         payload.subject_id.clone(),
-        Some(Duration::from_secs(payload.expiry_hours as u64 * 3600)),
+        Some(Duration::from_secs(payload.expiry_hours * 3600)),
     )?;
 
     Ok(Json(IssueTokenResponse { token: token.to_base64()?, expires_at: token.expiry() }))
@@ -382,9 +375,9 @@ async fn update_subject(
 }
 
 async fn delete_subject(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     // In practice, would delete from database
     Ok(StatusCode::NO_CONTENT)
@@ -438,19 +431,19 @@ async fn get_session(
 }
 
 async fn update_session(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(payload): Json<UpdateSessionRequest>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
+    Json(_payload): Json<UpdateSessionRequest>,
 ) -> Result<Json<SessionResponse>, ApiError> {
     // In practice, would update in database
     Ok(Json(SessionResponse::default()))
 }
 
 async fn delete_session(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     Ok(StatusCode::NO_CONTENT)
 }
@@ -460,9 +453,9 @@ async fn delete_session(
 // ========================================================================
 
 async fn list_cohorts(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Query(params): Query<ListCohortsParams>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Query(_params): Query<ListCohortsParams>,
 ) -> Result<Json<Vec<CohortResponse>>, ApiError> {
     // In practice, would query database
     Ok(Json(vec![]))
@@ -485,27 +478,27 @@ async fn create_cohort(
 }
 
 async fn get_cohort(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
 ) -> Result<Json<CohortResponse>, ApiError> {
     // In practice, would query database
     Ok(Json(CohortResponse::default()))
 }
 
 async fn update_cohort(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(payload): Json<UpdateCohortRequest>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
+    Json(_payload): Json<UpdateCohortRequest>,
 ) -> Result<Json<CohortResponse>, ApiError> {
     Ok(Json(CohortResponse::default()))
 }
 
 async fn delete_cohort(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Path(_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     Ok(StatusCode::NO_CONTENT)
 }
@@ -870,7 +863,7 @@ async fn upload_volumetric(
 }
 
 async fn get_volumetric_metadata(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
 ) -> Result<Json<VolumetricMetadataResponse>, ApiError> {
@@ -885,7 +878,7 @@ async fn download_volumetric(
     Extension(token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(object_id): Path<String>,
-    Query(params): Query<DownloadVolumetricParams>,
+    Query(_params): Query<DownloadVolumetricParams>,
 ) -> Result<Response, ApiError> {
     let metadata = state
         .volumetric
@@ -933,7 +926,7 @@ async fn read_subvolume(
 }
 
 async fn list_volumetric(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Path(subject_id): Path<String>,
     Query(params): Query<ListVolumetricParams>,
@@ -947,7 +940,7 @@ async fn list_volumetric(
 // ========================================================================
 
 async fn list_channels(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ChannelMetadataResponse>>, ApiError> {
     let channels = state.tsdb.list_channels();
@@ -1054,9 +1047,9 @@ async fn register_data_class(
 // ========================================================================
 
 async fn query_audit(
-    Extension(token): Extension<CapabilityToken>,
-    State(state): State<AppState>,
-    Json(payload): Json<QueryAuditRequest>,
+    Extension(_token): Extension<CapabilityToken>,
+    State(_state): State<AppState>,
+    Json(_payload): Json<QueryAuditRequest>,
 ) -> Result<Json<Vec<AuditEventResponse>>, ApiError> {
     // In practice, would query audit ledger
     Ok(Json(vec![]))
@@ -1095,7 +1088,7 @@ async fn generate_compliance_report(
 // ========================================================================
 
 async fn verify_capability(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<VerifyCapabilityRequest>,
 ) -> Result<Json<VerifyCapabilityResponse>, ApiError> {
@@ -1108,7 +1101,7 @@ async fn verify_capability(
 }
 
 async fn attenuate_token(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     Json(payload): Json<AttenuateTokenRequest>,
 ) -> Result<Json<AttenuateTokenResponse>, ApiError> {
@@ -1166,7 +1159,7 @@ fn parse_jsonl_ledger(jsonl: &str) -> std::result::Result<Vec<AuditEvent>, serde
 // ========================================================================
 
 async fn soma_query(
-    Extension(token): Extension<CapabilityToken>,
+    Extension(_token): Extension<CapabilityToken>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<SomaQueryRequest>,
@@ -1196,7 +1189,7 @@ async fn soma_query(
 // Metrics endpoint
 // ========================================================================
 
-async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse {
+async fn prometheus_metrics(State(_state): State<AppState>) -> impl IntoResponse {
     // In practice, would use prometheus crate to gather metrics
     let metrics = format!(
         "# HELP tpt_cerebrum_uptime_seconds Uptime in seconds\n\
@@ -1287,6 +1280,7 @@ struct CreateSessionRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // fields are deserialized from requests; handlers do not read them yet
 struct UpdateSessionRequest {
     session_type: Option<String>,
     start_time: Option<DateTime<Utc>>,
@@ -1295,6 +1289,7 @@ struct UpdateSessionRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // fields are deserialized from requests; handlers do not read them yet
 struct ListCohortsParams {
     limit: i64,
     offset: i64,
@@ -1307,6 +1302,7 @@ struct CreateCohortRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // fields are deserialized from requests; handlers do not read them yet
 struct UpdateCohortRequest {
     name: Option<String>,
     description: Option<String>,
@@ -1514,6 +1510,7 @@ struct RegisterDataClassRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)] // fields are deserialized from requests; handlers do not read them yet
 struct QueryAuditRequest {
     actor: Option<String>,
     resource_class: Option<String>,

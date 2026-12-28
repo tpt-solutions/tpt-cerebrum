@@ -64,60 +64,6 @@ fn volumetric_config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Vol
     config
 }
 
-#[cfg(test)]
-mod volumetric_config_tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> =
-            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        move |key| map.get(key).cloned()
-    }
-
-    #[test]
-    fn unset_variables_keep_defaults() {
-        let config = volumetric_config_from_lookup(lookup(&[]));
-        let default = VolumetricConfig::default();
-        assert_eq!(config.bucket, default.bucket);
-        assert_eq!(config.endpoint, default.endpoint);
-        assert_eq!(config.access_key, default.access_key);
-    }
-
-    #[test]
-    fn compose_style_values_are_applied() {
-        let config = volumetric_config_from_lookup(lookup(&[
-            ("MINIO_ENDPOINT", "minio:9000"),
-            ("MINIO_ACCESS_KEY", "key"),
-            ("MINIO_SECRET_KEY", "secret"),
-            ("MINIO_BUCKET", "tpt-cerebrum"),
-            ("MINIO_USE_SSL", "false"),
-        ]));
-        assert_eq!(config.endpoint.as_deref(), Some("http://minio:9000"));
-        assert_eq!(config.access_key.as_deref(), Some("key"));
-        assert_eq!(config.secret_key.as_deref(), Some("secret"));
-        assert_eq!(config.bucket, "tpt-cerebrum");
-        assert!(!config.use_ssl);
-    }
-
-    #[test]
-    fn ssl_flag_selects_https_for_bare_host() {
-        let config = volumetric_config_from_lookup(lookup(&[
-            ("MINIO_ENDPOINT", "s3.internal:443/"),
-            ("MINIO_USE_SSL", "true"),
-        ]));
-        assert_eq!(config.endpoint.as_deref(), Some("https://s3.internal:443"));
-    }
-
-    #[test]
-    fn explicit_scheme_is_kept() {
-        let config = volumetric_config_from_lookup(lookup(&[(
-            "MINIO_ENDPOINT",
-            "https://store.example:9000",
-        )]));
-        assert_eq!(config.endpoint.as_deref(), Some("https://store.example:9000"));
-    }
-}
 
 /// Build the PostgreSQL-backed [`CerebrumCore`], running migrations.
 ///
@@ -191,8 +137,10 @@ async fn main() -> Result<()> {
     let connectome_store_arc = Arc::new(ConnectomeStore::new());
 
     // --- Time-series database ---------------------------------------------------
-    let mut tsdb_config = TsdbConfig::default();
-    tsdb_config.data_dir = PathBuf::from(env_or("TSDB_DATA_DIR", "./data/tsdb"));
+    let tsdb_config = TsdbConfig {
+        data_dir: PathBuf::from(env_or("TSDB_DATA_DIR", "./data/tsdb")),
+        ..Default::default()
+    };
     let tsdb = Arc::new(TimeSeriesDb::new(tsdb_config.clone()).await?);
 
     // --- Volumetric / object store ----------------------------------------------
@@ -268,4 +216,59 @@ async fn main() -> Result<()> {
 
     info!("Starting tpt-cerebrum-api on {}", config.addr);
     serve(config, state).await
+}
+
+#[cfg(test)]
+mod volumetric_config_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |key| map.get(key).cloned()
+    }
+
+    #[test]
+    fn unset_variables_keep_defaults() {
+        let config = volumetric_config_from_lookup(lookup(&[]));
+        let default = VolumetricConfig::default();
+        assert_eq!(config.bucket, default.bucket);
+        assert_eq!(config.endpoint, default.endpoint);
+        assert_eq!(config.access_key, default.access_key);
+    }
+
+    #[test]
+    fn compose_style_values_are_applied() {
+        let config = volumetric_config_from_lookup(lookup(&[
+            ("MINIO_ENDPOINT", "minio:9000"),
+            ("MINIO_ACCESS_KEY", "key"),
+            ("MINIO_SECRET_KEY", "secret"),
+            ("MINIO_BUCKET", "tpt-cerebrum"),
+            ("MINIO_USE_SSL", "false"),
+        ]));
+        assert_eq!(config.endpoint.as_deref(), Some("http://minio:9000"));
+        assert_eq!(config.access_key.as_deref(), Some("key"));
+        assert_eq!(config.secret_key.as_deref(), Some("secret"));
+        assert_eq!(config.bucket, "tpt-cerebrum");
+        assert!(!config.use_ssl);
+    }
+
+    #[test]
+    fn ssl_flag_selects_https_for_bare_host() {
+        let config = volumetric_config_from_lookup(lookup(&[
+            ("MINIO_ENDPOINT", "s3.internal:443/"),
+            ("MINIO_USE_SSL", "true"),
+        ]));
+        assert_eq!(config.endpoint.as_deref(), Some("https://s3.internal:443"));
+    }
+
+    #[test]
+    fn explicit_scheme_is_kept() {
+        let config = volumetric_config_from_lookup(lookup(&[(
+            "MINIO_ENDPOINT",
+            "https://store.example:9000",
+        )]));
+        assert_eq!(config.endpoint.as_deref(), Some("https://store.example:9000"));
+    }
 }

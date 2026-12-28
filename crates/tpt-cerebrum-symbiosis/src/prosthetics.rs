@@ -7,7 +7,6 @@
 //! pseudo-inverse of the preference matrix) to recover the percept from
 //! recorded electrode responses — the sensing half of a bidirectional implant.
 
-use ndarray::Array1;
 use serde::{Deserialize, Serialize};
 use tpt_math_linalg_dense::DMatrix;
 

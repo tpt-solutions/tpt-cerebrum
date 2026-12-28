@@ -7,30 +7,20 @@
 //! - Spatial coordinate normalization to MNI152
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use blake3::Hasher as Blake3Hasher;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use dicom::object::{open_file, OpenFileOptions};
-use hex;
 use nifti::{InMemNiftiObject, IntoNdArray, NiftiObject};
-use object_store::path::Path as ObjectPath;
-use object_store::ObjectStore;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tempfile;
 use thiserror::Error;
-use tokio::fs;
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info};
 use uuid::Uuid;
-use zip::ZipArchive;
 
 pub mod s3;
 use s3::S3Client;
@@ -143,7 +133,6 @@ impl Default for VolumetricConfig {
 pub struct VolumetricStore {
     config: VolumetricConfig,
     s3: S3Client,
-    object_store: Arc<dyn ObjectStore>,
     metadata_index: RwLock<HashMap<String, VolumetricMetadata>>,
 }
 
@@ -181,15 +170,7 @@ impl VolumetricStore {
             debug!("create_bucket {}: {}", config.bucket, e);
         }
 
-        // Create object store
-        let object_store: Arc<dyn ObjectStore> = if config.endpoint.is_some() {
-            // Use memory store for local dev, or configure S3 object store
-            Arc::new(object_store::memory::InMemory::new())
-        } else {
-            Arc::new(object_store::memory::InMemory::new())
-        };
-
-        let store = Self { config, s3, object_store, metadata_index: RwLock::new(HashMap::new()) };
+        let store = Self { config, s3, metadata_index: RwLock::new(HashMap::new()) };
 
         // Load existing metadata
         store.load_metadata().await?;
@@ -294,7 +275,7 @@ impl VolumetricStore {
         index
             .values()
             .filter(|m| {
-                m.subject_id == subject_id && session_id.map_or(true, |s| m.session_id == s)
+                m.subject_id == subject_id && session_id.is_none_or(|s| m.session_id == s)
             })
             .cloned()
             .collect()
@@ -410,7 +391,7 @@ impl VolumetricStore {
         let chunks_y = (y_range.0 / chunk_size[1])..=(y_range.1 / chunk_size[1]);
         let chunks_z = (z_range.0 / chunk_size[2])..=(z_range.1 / chunk_size[2]);
 
-        let mut result =
+        let result =
             vec![
                 0.0f32;
                 (x_range.1 - x_range.0) * (y_range.1 - y_range.0) * (z_range.1 - z_range.0)
@@ -423,7 +404,7 @@ impl VolumetricStore {
                     let response = self.s3.get_object(&self.config.bucket, &chunk_key).await;
 
                     if let Ok(data) = response {
-                        let decompressed = self.decompress_zarr_chunk(&data)?;
+                        let _decompressed = self.decompress_zarr_chunk(&data)?;
                         // Copy relevant portion to result
                         // (simplified - full implementation would handle chunk boundaries)
                     }
@@ -445,9 +426,9 @@ impl VolumetricStore {
     /// Parse metadata from volumetric file
     async fn parse_metadata(
         &self,
-        data: &[u8],
+        _data: &[u8],
         format: VolumetricFormat,
-        file_path: &Path,
+        _file_path: &Path,
     ) -> Result<([usize; 3], [f32; 3], [[f32; 4]; 4])> {
         match format {
             VolumetricFormat::Nifti | VolumetricFormat::NiftiGz => {
@@ -485,31 +466,6 @@ impl VolumetricStore {
         }
     }
 
-    /// Extract affine transform from NIfTI (simplified)
-    fn extract_nifti_affine(
-        &self,
-        _nifti: &dyn NiftiObject<Volume = f32>,
-    ) -> Result<[[f32; 4]; 4]> {
-        // Return identity matrix for now
-        Ok([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
-    }
-
-    /// Parse DICOM series metadata (simplified)
-    async fn parse_dicom_metadata(
-        &self,
-        _path: &Path,
-    ) -> Result<([usize; 3], [f32; 3], [[f32; 4]; 4])> {
-        let shape = [512, 512, 100];
-        let voxel_size = [1.0, 1.0, 1.0];
-        let affine = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        Ok((shape, voxel_size, affine))
-    }
-
     /// Write Zarr chunks
     async fn write_zarr_chunks(
         &self,
@@ -518,9 +474,9 @@ impl VolumetricStore {
         shape: &[usize; 3],
     ) -> Result<()> {
         let chunk_size = self.config.zarr_chunk_size;
-        let nx = (shape[0] + chunk_size[0] - 1) / chunk_size[0];
-        let ny = (shape[1] + chunk_size[1] - 1) / chunk_size[1];
-        let nz = (shape[2] + chunk_size[2] - 1) / chunk_size[2];
+        let nx = shape[0].div_ceil(chunk_size[0]);
+        let ny = shape[1].div_ceil(chunk_size[1]);
+        let nz = shape[2].div_ceil(chunk_size[2]);
 
         for cx in 0..nx {
             for cy in 0..ny {
@@ -696,7 +652,6 @@ impl VolumetricFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
 
     #[test]
     fn test_checksum() {
@@ -839,7 +794,7 @@ mod nifti_read_tests {
     fn rejects_shape_mismatch_with_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("vol.nii");
-        write_nifti(&path, [2, 3, 4], &vec![0.0; 24]);
+        write_nifti(&path, [2, 3, 4], &[0.0; 24]);
 
         let err = read_nifti_f32(&path, [4, 3, 2]).unwrap_err();
         assert!(err.to_string().contains("shape"), "unexpected error: {err}");

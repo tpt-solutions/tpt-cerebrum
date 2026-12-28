@@ -147,7 +147,7 @@ mod tests {
             DataClass::StructuralMri,
             Action::Read,
             Duration::from_secs(3600),
-            &root.signing_key(),
+            root.signing_key(),
             None,
             None,
         )
@@ -175,13 +175,13 @@ mod tests {
             DataClass::ProteopathyDiffusion,
             Action::Query,
             Duration::from_secs(3600),
-            &root.signing_key(),
+            root.signing_key(),
             None,
             None,
         )
         .unwrap();
 
-        let client = MockSomaClient::default();
+        let client = MockSomaClient;
         let req = SomaRequest {
             subject: "subj-1".to_string(),
             session: Some("sess-1".to_string()),
@@ -212,7 +212,7 @@ mod tests {
             DataClass::StructuralMri,
             Action::Read,
             Duration::from_secs(3600),
-            &root.signing_key(),
+            root.signing_key(),
             None,
             None,
         )

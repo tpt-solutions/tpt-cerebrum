@@ -7,25 +7,21 @@
 //! - Oscillatory dynamics: cross-frequency coupling, neural synchrony
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use ahash::AHashMap;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
-use ndarray::{Array1, Array2, Axis};
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tracing::{debug, info, warn};
-use uuid::Uuid;
+use tracing::{debug, warn};
 
-use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
 use tpt_cerebrum_stream::{
-    ChannelConfig, ChannelUnit, SamplePacket, SpikeEvent, StreamConfig, StreamProcessor,
+    ChannelConfig, ChannelUnit, SamplePacket,
 };
-use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb, TsdbConfig};
+use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType};
 
 /// Errors for chronos operations
 #[derive(Error, Debug)]
@@ -344,7 +340,7 @@ impl ChronosModule {
             core: None,
             spike_sorting_config: SpikeSortingConfig::default(),
             lfp_config: LfpAnalysisConfig::default(),
-            erp_config: erp_config,
+            erp_config,
         }
     }
 
@@ -414,7 +410,7 @@ impl ChronosModule {
         }
 
         // Write samples to TSDB
-        let mut session = tsdb.start_write(subject_id.to_string(), session_id.to_string())?;
+        let session = tsdb.start_write(subject_id.to_string(), session_id.to_string())?;
 
         // Group samples by channel
         let mut by_channel: HashMap<u16, Vec<(i64, f32)>> = HashMap::new();
@@ -717,7 +713,7 @@ impl ChronosModule {
             match (&self.lfp_config.reference_channel, self.lfp_config.compute_coherence) {
                 (Some(reference), true) => {
                     let reference_result = tsdb
-                        .query(subject_id, session_id, &[reference.clone()], start, end, false)
+                        .query(subject_id, session_id, std::slice::from_ref(reference), start, end, false)
                         .await?;
                     match reference_result.get_channel(reference) {
                         Some((_, ref_values)) => Some(CoherenceResult {
@@ -818,7 +814,7 @@ impl SpectralAnalyzer {
                 // Double all bins except DC and (for even N) Nyquist, since the
                 // one-sided spectrum folds the negative frequencies in.
                 let fold =
-                    if i == 0 || (window_size % 2 == 0 && i == n_bins - 1) { 1.0 } else { 2.0 };
+                    if i == 0 || (window_size.is_multiple_of(2) && i == n_bins - 1) { 1.0 } else { 2.0 };
                 psd_accum[i] += fold * val.norm_sqr() * scale;
             }
             window_count += 1;
@@ -1131,6 +1127,7 @@ impl ChronosModule {
     /// The slow oscillation's phase is taken from `phase_channel` and the fast
     /// oscillation's amplitude envelope from `amp_channel`; when they are the
     /// same channel this reduces to within-channel PAC.
+    #[allow(clippy::too_many_arguments)]
     pub async fn compute_cfc(
         &self,
         token: &CapabilityToken,
@@ -1369,7 +1366,7 @@ fn pca_features(waveforms: &[Vec<f32>], n_components: usize) -> Vec<Vec<f32>> {
     let mut first_energy = 0.0f32;
     for c in 0..k {
         // Deterministic, non-degenerate start vector.
-        let mut v: Vec<f32> = (0..d).map(|i| ((i + c + 1) as f32 * 0.6180339887).sin()).collect();
+        let mut v: Vec<f32> = (0..d).map(|i| ((i + c + 1) as f32 * 0.618_034).sin()).collect();
         normalize(&mut v);
 
         // Default to a zero component: if this direction carries no variance
@@ -1539,13 +1536,11 @@ fn kmeans(features: &[Vec<f32>], k: usize, max_iter: usize) -> Vec<usize> {
 /// Drop empty clusters and renumber the remaining labels to `0..m`.
 fn compact_labels(assignments: Vec<usize>) -> Vec<usize> {
     let mut mapping: HashMap<usize, usize> = HashMap::new();
-    let mut next = 0usize;
     let mut seen: Vec<usize> = assignments.clone();
     seen.sort_unstable();
     seen.dedup();
-    for label in seen {
+    for (next, label) in seen.into_iter().enumerate() {
         mapping.insert(label, next);
-        next += 1;
     }
     assignments.into_iter().map(|a| mapping[&a]).collect()
 }
@@ -1765,9 +1760,9 @@ fn chi2_cdf(x: f64, k: f64) -> f64 {
 /// Lanczos approximation to `ln Γ(z)`.
 fn ln_gamma(z: f64) -> f64 {
     const C: [f64; 9] = [
-        0.999_999_999_999_809_93,
+        0.999_999_999_999_809_9,
         676.520_368_121_885_1,
-        -1259.139_216_722_402_8,
+        -1_259.139_216_722_402_8,
         771.323_428_777_653_1,
         -176.615_029_162_140_6,
         12.507_343_278_686_905,
@@ -1922,7 +1917,7 @@ fn analytic_signal(signal: &[f32]) -> Vec<Complex<f32>> {
     // zero negatives.
     let half = n / 2;
     for (i, v) in buf.iter_mut().enumerate() {
-        if i == 0 || (n % 2 == 0 && i == half) {
+        if i == 0 || (n.is_multiple_of(2) && i == half) {
             // unchanged
         } else if i < half || (n % 2 == 1 && i <= half) {
             *v *= 2.0;
@@ -2079,6 +2074,7 @@ mod tests {
     /// functions and in methods that only read config, so we can exercise them
     /// without a live core/TSDB.
     struct Harness {
+        #[allow(dead_code)]
         spike: SpikeSortingConfig,
         lfp: LfpAnalysisConfig,
         erp: ErpConfig,

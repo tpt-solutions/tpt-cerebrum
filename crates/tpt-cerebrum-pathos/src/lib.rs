@@ -15,17 +15,16 @@ pub mod psychiatric;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
-use ndarray::{Array1, Array2};
+use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tracing::{debug, info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use tpt_cerebrum_audit::AuditOutcome;
-use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
-use tpt_cerebrum_connectome_store::{ConnectomeStore, EdgeType, NodeType};
+use tpt_cerebrum_connectome_store::{EdgeType, NodeType};
 use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 
 /// Errors for pathos operations

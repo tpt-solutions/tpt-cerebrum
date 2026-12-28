@@ -9,24 +9,19 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::hash::Hash;
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
-use blake3::Hasher as Blake3Hasher;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use parking_lot::RwLock;
-use petgraph::graph::{NodeIndex, UnGraph};
-use petgraph::visit::{EdgeRef, IntoNodeIdentifiers, NodeIndexable};
+use petgraph::graph::UnGraph;
 use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
-use sprs::{CsMat, CsVec, TriMat};
+use sprs::CsMat;
 use thiserror::Error;
 use tpt_math_linalg_dense::DMatrix;
-use uuid::Uuid;
 
 /// Errors for connectome store operations
 #[derive(Error, Debug)]
@@ -282,7 +277,7 @@ impl ConnectomeStore {
             );
         }
 
-        let idx = index_map.get_or_insert(&node.id, node.node_type);
+        index_map.get_or_insert(&node.id, node.node_type);
         nodes.insert(node.id.clone(), node);
 
         // Mark CSR as dirty
@@ -309,7 +304,7 @@ impl ConnectomeStore {
         let mut nodes = self.nodes.write();
         let mut edges = self.edges.write();
         let mut adjacency = self.adjacency.write();
-        let mut index_map = self.index_map.write();
+        let index_map = self.index_map.write();
 
         if !nodes.contains_key(id) {
             return Err(ConnectomeError::NodeNotFound(id.to_string()).into());
@@ -569,7 +564,6 @@ impl ConnectomeStore {
     pub fn extract_subgraph(&self, node_ids: &[String]) -> Result<Subgraph> {
         let nodes = self.nodes.read();
         let edges = self.edges.read();
-        let index_map = self.index_map.read();
 
         let id_set: HashSet<_> = node_ids.iter().collect();
         let mut subgraph_nodes = Vec::new();
@@ -703,12 +697,11 @@ impl ConnectomeStore {
     fn to_petgraph(&self, edge_type: EdgeType) -> Result<UnGraph<String, f32>> {
         let nodes = self.nodes.read();
         let edges = self.edges.read();
-        let index_map = self.index_map.read();
 
         let mut graph = UnGraph::new_undirected();
         let mut node_indices = HashMap::new();
 
-        for (id, node) in nodes.iter() {
+        for id in nodes.keys() {
             let idx = graph.add_node(id.clone());
             node_indices.insert(id.clone(), idx);
         }
@@ -728,8 +721,7 @@ impl ConnectomeStore {
 
     /// Compute small-worldness (Watts-Strogatz)
     fn compute_small_worldness(&self, graph: &UnGraph<String, f32>) -> Result<f32> {
-        use petgraph::algo::{connected_components, floyd_warshall};
-        use petgraph::graph::NodeIndex;
+        use petgraph::algo::connected_components;
 
         let n = graph.node_count();
         if n < 3 {
@@ -1100,8 +1092,8 @@ impl ConnectomeStore {
                 s.node_ids.iter().any(|n| n == &target)
                     || s.edge_ids.iter().any(|e| {
                         let parts: Vec<&str> = e.split('|').collect();
-                        parts.first().map_or(false, |p| *p == target)
-                            || parts.get(1).map_or(false, |p| *p == target)
+                        parts.first().is_some_and(|p| *p == target)
+                            || parts.get(1).is_some_and(|p| *p == target)
                     })
             })
             .map(|s| s.run_id.clone())
@@ -1860,7 +1852,7 @@ mod tests {
         let mut synapses = 0usize;
         for i in 0..N {
             for d in 1..=K {
-                let j = (i * 2654435761 ^ d.wrapping_mul(40503)) % N;
+                let j = ((i * 2654435761) ^ d.wrapping_mul(40503)) % N;
                 if j != i {
                     let w = ((i + j) % 100) as f32 / 100.0 + 0.01;
                     let nt = if i % 4 == 0 { Some("gaba") } else { Some("glutamate") };
@@ -1876,7 +1868,7 @@ mod tests {
         assert_eq!(store.edge_count(), synapses, "synapse edge count must match");
 
         // Traversal correctness: a neuron's outgoing neighbors equal its degree.
-        let out = store.get_neighbors(&format!("n0"), Some(EdgeType::Synapse)).unwrap();
+        let out = store.get_neighbors("n0", Some(EdgeType::Synapse)).unwrap();
         assert_eq!(out.len(), K, "node 0 has exactly K outgoing synapses");
 
         // Serialization round-trip preserves the micro-scale graph.

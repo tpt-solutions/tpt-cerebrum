@@ -10,17 +10,11 @@
 
 extern crate alloc;
 
-use core::fmt;
-use core::marker::PhantomData;
-
-use heapless::{spsc::Queue, Deque, Vec};
+use heapless::Vec;
 use postcard::{from_bytes, to_vec};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zerocopy::{AsBytes, FromBytes, FromZeroes};
-
-#[cfg(feature = "std")]
-use std::time::Duration;
 
 /// Errors for stream operations
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,8 +325,7 @@ pub mod filter_design {
         _order: usize,
     ) -> FilterCoefficients<N> {
         let (b0, b1, b2, a1, a2) = bandpass_biquad(low_freq, high_freq, sample_rate);
-        let mut coeffs = FilterCoefficients::<N>::default();
-        coeffs.order = 2;
+        let mut coeffs = FilterCoefficients::<N> { order: 2, ..Default::default() };
         coeffs.b[0] = b0;
         coeffs.b[1] = b1;
         coeffs.b[2] = b2;
@@ -354,8 +347,7 @@ pub mod filter_design {
         sections: usize,
     ) -> FilterCoefficients<N> {
         let (b0, b1, b2, a1, a2) = bandpass_biquad(low_freq, high_freq, sample_rate);
-        let mut coeffs = FilterCoefficients::<N>::default();
-        coeffs.order = 2 * sections;
+        let mut coeffs = FilterCoefficients::<N> { order: 2 * sections, ..Default::default() };
         for k in 0..sections {
             coeffs.b[3 * k] = b0;
             coeffs.b[3 * k + 1] = b1;
@@ -391,8 +383,7 @@ pub mod filter_design {
         let a1 = (-2.0 * cos_t) / a0;
         let a2 = (1.0 - alpha) / a0;
 
-        let mut coeffs = FilterCoefficients::<N>::default();
-        coeffs.order = 2;
+        let mut coeffs = FilterCoefficients::<N> { order: 2, ..Default::default() };
         coeffs.b[0] = b0;
         coeffs.b[1] = b1;
         coeffs.b[2] = b2;
@@ -521,6 +512,14 @@ pub mod spike_sorting {
         num_clusters: usize,
     }
 
+    impl<const N_FEATURES: usize, const N_CLUSTERS: usize> Default
+        for FeatureSorter<N_FEATURES, N_CLUSTERS>
+    {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     impl<const N_FEATURES: usize, const N_CLUSTERS: usize> FeatureSorter<N_FEATURES, N_CLUSTERS> {
         pub fn new() -> Self {
             Self {
@@ -558,9 +557,8 @@ pub mod spike_sorting {
 
             // Update centroid (online k-means)
             let count = self.cluster_counts[best_cluster] as f32;
-            for j in 0..N_FEATURES {
-                self.centroids[best_cluster][j] =
-                    (self.centroids[best_cluster][j] * count + features[j]) / (count + 1.0);
+            for (c, &f) in self.centroids[best_cluster].iter_mut().zip(features.iter()) {
+                *c = (*c * count + f) / (count + 1.0);
             }
             self.cluster_counts[best_cluster] += 1;
 
@@ -583,6 +581,12 @@ pub struct RingBuffer<T, const N: usize> {
     head: usize,
     tail: usize,
     full: bool,
+}
+
+impl<T: Copy + Default, const N: usize> Default for RingBuffer<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<T: Copy + Default, const N: usize> RingBuffer<T, N> {
@@ -1037,7 +1041,9 @@ pub mod neuropixels {
                             + (sample_idx as u64 * 1_000_000_000 / config.sample_rate as u64);
                         let channel_id = shank as u16 * config.channels_per_shank + ch;
 
-                        packets.push(SamplePacket::new(timestamp, channel_id, raw));
+                        packets
+                            .push(SamplePacket::new(timestamp, channel_id, raw))
+                            .map_err(|_| StreamError::BufferOverflow)?;
                     }
                 }
             }
@@ -1262,8 +1268,7 @@ mod tests {
 
     #[test]
     fn test_fir_filter() {
-        let mut coeffs = FilterCoefficients::<8>::default();
-        coeffs.order = 3;
+        let mut coeffs = FilterCoefficients::<8> { order: 3, ..Default::default() };
         coeffs.b[0] = 0.25;
         coeffs.b[1] = 0.25;
         coeffs.b[2] = 0.25;
@@ -1446,7 +1451,7 @@ mod tests {
         }
         // 3 channels x 4 samples
         for s in 0..(3 * 4) {
-            chunk.samples.push((s as i32) * 10).unwrap();
+            chunk.samples.push(s * 10).unwrap();
         }
         assert_eq!(chunk.samples_per_channel(), 4);
 

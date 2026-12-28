@@ -9,8 +9,6 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::{TumorInfiltrationResult, TumorType};
 
 /// A region with its MNI152 centroid.

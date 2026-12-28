@@ -150,7 +150,7 @@ pub fn validate_against_empirical(empirical: &[f64], simulated: &[f64]) -> Neura
     let resampled: Vec<f64> = (0..n)
         .map(|i| {
             if m <= 1 {
-                return simulated.get(0).copied().unwrap_or(0.0);
+                return simulated.first().copied().unwrap_or(0.0);
             }
             let pos = if n == 1 { 0.0 } else { i as f64 * (m - 1) as f64 / (n - 1) as f64 };
             let lo = pos.floor() as usize;
@@ -193,7 +193,7 @@ mod tests {
         // (different total sample count) plus small noise. They should correlate
         // strongly and resample back into close agreement.
         let empirical: Vec<f64> = (0..64).map(|i| (i as f64 * 0.3).sin()).collect();
-        let span = (63usize as f64) * 0.3;
+        let span = 63_f64 * 0.3;
         let simulated: Vec<f64> =
             (0..200).map(|i| (i as f64 * span / 199.0).sin() + 0.01 * (i % 2) as f64).collect();
 

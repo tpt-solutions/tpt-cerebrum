@@ -30,9 +30,7 @@ use uuid::Uuid;
 
 use tpt_cerebrum_audit::AuditOutcome;
 use tpt_cerebrum_capability::{Action, ResourceClass};
-use tpt_cerebrum_connectome_store::{
-    ConnectomeNode, ConnectomeStore, EdgeType, NodeAttributes, NodeType,
-};
+use tpt_cerebrum_connectome_store::{ConnectomeNode, NodeAttributes, NodeType};
 use tpt_cerebrum_core::{CapabilityToken, CerebrumCore};
 use tpt_cerebrum_harmonize::normalize_gene_symbol;
 
@@ -889,8 +887,11 @@ pub mod interchange {
         pub tissue_image: Option<String>,
     }
 
+    /// Gene names, spot barcodes and the spot-by-gene expression matrix.
+    type VisiumParts = (Vec<String>, Vec<String>, Array2<f32>);
+
     impl VisiumInterchange {
-        pub fn into_parts(self) -> Result<(Vec<String>, Vec<String>, Array2<f32>), String> {
+        pub fn into_parts(self) -> Result<VisiumParts, String> {
             let matrix = rows_to_array2(&self.expression, self.n_spots, self.n_genes);
             Ok((self.gene_names, self.spot_barcodes, matrix))
         }
@@ -948,7 +949,7 @@ pub mod interchange {
                 expression[[ci, gi]] = v;
             }
             let mut spot_coords = Array2::zeros((n_spots, 3));
-            for (ci, id) in cell_order.iter().enumerate() {
+            for ci in 0..cell_order.len() {
                 let n = (*coords_n.get(&ci).unwrap_or(&1)).max(1);
                 let s = coords_sum.get(&ci).copied().unwrap_or([0.0; 3]);
                 spot_coords[[ci, 0]] = s[0] / n as f32;

@@ -231,6 +231,8 @@ fn main() {
     println!("  high-rate exports (consistent with ADR 008's connectivity-metric conclusion).");
 }
 
+// Some fields are recorded for completeness but not yet printed by the table.
+#[allow(dead_code)]
 struct SimScaleResult {
     num_samples: usize,
     num_constraints: usize,
@@ -243,7 +245,7 @@ struct SimScaleResult {
 }
 
 fn bench_simulation_aggregate(num_samples: usize, iterations: usize) -> SimScaleResult {
-    let mut rng = ark_std::rand::rngs::StdRng::seed_from_u64(0x5_1CE_EC + num_samples as u64);
+    let mut rng = ark_std::rand::rngs::StdRng::seed_from_u64(0x51_CE_EC + num_samples as u64);
 
     // An LFP/EEG-like signal: smooth oscillation plus small per-sample noise.
     let trajectory: Vec<f32> = (0..num_samples)

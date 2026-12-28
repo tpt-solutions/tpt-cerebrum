@@ -9,28 +9,24 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio_postgres::Row;
-use tracing::{debug, info, warn};
-use uuid::Uuid;
 
 pub mod postgres;
 use postgres::{connect_pool, run_migrations, PgClient, PgPool};
 
 use tpt_cerebrum_connectome_store::{
-    ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics, NodeType, Subgraph,
+    ConnectomeEdge, ConnectomeNode, EdgeType, GraphMetrics, NodeType, Subgraph,
 };
 pub mod cross_scale;
 use tpt_cerebrum_tsdb::{
-    ChannelMetadata, ChannelType, CompressionType, QueryResult, TimeSeriesDb, TsdbConfig,
+    ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb, TsdbConfig,
 };
 use tpt_cerebrum_volumetric::{
     VolumetricConfig, VolumetricFormat, VolumetricMetadata, VolumetricStore,
@@ -142,7 +138,9 @@ pub struct CerebrumCore {
     subject_cache: DashMap<String, Subject>,
     session_cache: DashMap<String, Session>,
     cohort_cache: DashMap<String, Cohort>,
-    // Semaphore for limiting concurrent operations
+    // Semaphore for limiting concurrent operations (reserved; not yet wired into
+    // the request paths)
+    #[allow(dead_code)]
     operation_semaphore: Arc<Semaphore>,
 }
 
@@ -322,6 +320,7 @@ impl CerebrumCore {
     /// (`nexus`, `chronos`, `cytos`, ...) routes its query entry points
     /// through here so that capability verification and audit logging can
     /// never drift apart per-endpoint.
+    #[allow(clippy::too_many_arguments)]
     pub async fn verify_and_audit(
         &self,
         token: &CapabilityToken,
@@ -827,7 +826,7 @@ impl CerebrumCore {
         &self,
         token: &CapabilityToken,
         subject_id: &str,
-        session_id: &str,
+        _session_id: &str,
     ) -> Result<GraphMetrics> {
         self.verify_and_audit(
             token,
@@ -1008,6 +1007,7 @@ impl CerebrumCore {
     }
 
     /// Query aggregated time-series for dashboards
+    #[allow(clippy::too_many_arguments)]
     pub async fn query_time_series_aggregate(
         &self,
         token: &CapabilityToken,
@@ -1166,6 +1166,7 @@ impl CerebrumCore {
     /// action (the caller in `simulacrum` has already written a `simulation_output`
     /// audit record). It does not re-audit, to avoid a second ledger row for the
     /// same logical operation.
+    #[allow(clippy::too_many_arguments)]
     pub async fn persist_simulation(
         &self,
         subject_id: &str,
@@ -1263,6 +1264,7 @@ impl CerebrumCore {
     /// Returns the trajectory namespace pointer and the LFP channel pointer. This
     /// is the TSDB-only half of simulation persistence and is isolated from the
     /// relational write so it can be exercised without a PostgreSQL instance.
+    #[allow(clippy::too_many_arguments)]
     pub fn write_simulation_trajectories(
         &self,
         subject_id: &str,
@@ -1361,6 +1363,7 @@ fn token_action_allows(token_action: &Action, requested: &Option<Action>) -> boo
 /// are written as one TSDB channel per neuron plus a single LFP channel, with
 /// timestamps evenly spanning `[computed_at, computed_at + duration_ms]` and a
 /// sample rate derived from `dt_ms`.
+#[allow(clippy::too_many_arguments)]
 pub fn write_simulation_trajectories_to_tsdb(
     tsdb: &TimeSeriesDb,
     subject_id: &str,
@@ -1440,7 +1443,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
     use tpt_cerebrum_audit::AuditConfig;
-    use tpt_cerebrum_capability::{Action, CapabilityVerifier, ResourceClass, RootKeyPair, Scope};
+    use tpt_cerebrum_capability::{CapabilityVerifier, RootKeyPair};
     use tpt_cerebrum_connectome_store::ConnectomeStore;
     use tpt_cerebrum_tsdb::TsdbConfig;
     use tpt_cerebrum_volumetric::VolumetricConfig;

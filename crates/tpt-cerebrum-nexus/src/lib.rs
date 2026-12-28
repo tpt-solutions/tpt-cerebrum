@@ -18,10 +18,9 @@ use tokio::process::Command;
 use tpt_math_linalg_dense::DMatrix;
 use tracing::{debug, info, warn};
 
-use tpt_cerebrum_capability::{Action, ResourceClass, Scope};
 use tpt_cerebrum_connectome_store::{
-    ConnectomeBuilder, ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeAttributes, EdgeType,
-    GraphMetrics, NodeAttributes, NodeType, Subgraph,
+    ConnectomeEdge, ConnectomeNode, EdgeAttributes, EdgeType, GraphMetrics, NodeType,
+    Subgraph,
 };
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
 
@@ -1093,16 +1092,19 @@ impl NexusModule {
                 .sum::<f32>()
                 / n_timepoints as f32;
 
-            for j in 0..n_regions {
-                let y_mean = mean_of(&cols[j]);
-                let cov: f32 = (0..n_timepoints)
-                    .map(|i| (cols[j][i] - y_mean) * (i as f32 - x_mean))
+            for col in cols.iter_mut().take(n_regions) {
+                let y_mean = mean_of(col);
+                let cov: f32 = col
+                    .iter()
+                    .take(n_timepoints)
+                    .enumerate()
+                    .map(|(i, &y)| (y - y_mean) * (i as f32 - x_mean))
                     .sum::<f32>()
                     / n_timepoints as f32;
                 let slope = if x_var > f32::EPSILON { cov / x_var } else { 0.0 };
                 let intercept = y_mean - slope * x_mean;
-                for i in 0..n_timepoints {
-                    cols[j][i] -= slope * i as f32 + intercept;
+                for (i, y) in col.iter_mut().take(n_timepoints).enumerate() {
+                    *y -= slope * i as f32 + intercept;
                 }
             }
         }
@@ -1114,12 +1116,9 @@ impl NexusModule {
         if let Some((low, high)) = self.fc_config.bandpass_filter {
             let fs = 1.0 / self.fc_config.tr_seconds.max(1e-3);
             if high < fs / 2.0 {
-                for j in 0..n_regions {
-                    let column: Vec<f32> = cols[j].clone();
-                    let filtered = signal::filtfilt_bandpass(&column, low, high, fs);
-                    for i in 0..n_timepoints {
-                        cols[j][i] = filtered[i];
-                    }
+                for col in cols.iter_mut().take(n_regions) {
+                    let filtered = signal::filtfilt_bandpass(col, low, high, fs);
+                    col[..n_timepoints].copy_from_slice(&filtered[..n_timepoints]);
                 }
             } else {
                 warn!(
@@ -1133,19 +1132,21 @@ impl NexusModule {
         // Standardize (z-score) each region so the dot product below is exactly
         // the Pearson correlation.
         if self.fc_config.standardize {
-            for j in 0..n_regions {
-                let mean = mean_of(&cols[j]);
-                let var: f32 = (0..n_timepoints)
-                    .map(|i| {
-                        let d = cols[j][i] - mean;
+            for col in cols.iter_mut().take(n_regions) {
+                let mean = mean_of(col);
+                let var: f32 = col
+                    .iter()
+                    .take(n_timepoints)
+                    .map(|&y| {
+                        let d = y - mean;
                         d * d
                     })
                     .sum::<f32>()
                     / n_timepoints as f32;
                 let std = var.sqrt();
                 if std > 1e-6 {
-                    for i in 0..n_timepoints {
-                        cols[j][i] = (cols[j][i] - mean) / std;
+                    for y in col.iter_mut().take(n_timepoints) {
+                        *y = (*y - mean) / std;
                     }
                 }
             }
@@ -1208,9 +1209,9 @@ impl NexusModule {
     /// Store functional connectivity in connectome store
     async fn store_functional_connectivity(
         &self,
-        token: &CapabilityToken,
-        subject_id: &str,
-        session_id: &str,
+        _token: &CapabilityToken,
+        _subject_id: &str,
+        _session_id: &str,
         fc: &FunctionalConnectivityResult,
         n_timepoints: usize,
     ) -> Result<()> {

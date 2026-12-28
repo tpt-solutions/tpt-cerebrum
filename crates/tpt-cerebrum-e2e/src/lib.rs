@@ -12,11 +12,18 @@
 //! These tests deliberately avoid `tpt-cerebrum-core` (which requires a live
 //! Postgres) so they run in CI without external services.
 
+
+#[cfg(test)]
 use chrono::Utc;
+#[cfg(test)]
 use tempfile::tempdir;
+#[cfg(test)]
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, ConnectomeStore};
+#[cfg(test)]
 use tpt_cerebrum_pathos::diffusion;
+#[cfg(test)]
 use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, TimeSeriesDb, TsdbConfig};
+#[cfg(test)]
 use tpt_math_linalg_dense::DMatrix;
 
 /// Full-stack load test at target scale (Phase 4 remaining item).

@@ -9,28 +9,20 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
 use blake3::Hasher as Blake3Hasher;
-use bytes::{Buf, BufMut, Bytes, BytesMut};
 use chrono::{DateTime, Utc};
-use crossbeam::queue::SegQueue;
 use lz4_flex::block::{compress as lz4_block_compress, decompress as lz4_block_decompress};
 use parking_lot::{Mutex, RwLock};
 use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
 use snap::raw::{Decoder as SnapDecoder, Encoder as SnapEncoder};
 use thiserror::Error;
-use tokio::fs::{File, OpenOptions};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
-use tracing::{debug, error, info, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
 use zstd::bulk::{compress as zstd_block_compress, decompress as zstd_block_decompress};
 
@@ -58,21 +50,16 @@ pub enum TsdbError {
 }
 
 /// Compression algorithms supported
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CompressionType {
     None,
+    #[default]
     Lz4,
     Zstd,
     Snap,
     Delta,       // Delta encoding for timestamps
     Gorilla,     // Gorilla-style compression for values
     PhysioDelta, // Domain-specific for physiological waveforms
-}
-
-impl Default for CompressionType {
-    fn default() -> Self {
-        CompressionType::Lz4
-    }
 }
 
 impl fmt::Display for CompressionType {
@@ -230,8 +217,6 @@ pub struct TimeSeriesDb {
     channels: RwLock<AHashMap<String, ChannelMetadata>>,
     chunk_index: RwLock<ChunkIndex>,
     write_buffer: Mutex<Option<ChunkBuffer>>,
-    flush_handle: Mutex<Option<JoinHandle<()>>>,
-    shutdown_tx: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 /// Chunk index for fast lookup
@@ -267,8 +252,6 @@ impl TimeSeriesDb {
             channels: RwLock::new(AHashMap::new()),
             chunk_index: RwLock::new(ChunkIndex::default()),
             write_buffer: Mutex::new(None),
-            flush_handle: Mutex::new(None),
-            shutdown_tx: Mutex::new(None),
         };
 
         // Load existing chunks
@@ -302,7 +285,7 @@ impl TimeSeriesDb {
     }
 
     /// Start a new write session
-    pub fn start_write(&self, subject_id: String, session_id: String) -> Result<WriteSession> {
+    pub fn start_write(&self, subject_id: String, session_id: String) -> Result<WriteSession<'_>> {
         let mut buffer = self.write_buffer.lock();
         if buffer.is_some() {
             return Err(
@@ -409,16 +392,6 @@ impl TimeSeriesDb {
 
             let uncompressed_size = ch_buffer.timestamps.len() * 8 + ch_buffer.values.len() * 4;
             let compressed_size = compressed_timestamps.len() + compressed_values.len();
-
-            // Compute checksum of uncompressed data
-            let mut hasher = Blake3Hasher::new();
-            for ts in &ch_buffer.timestamps {
-                hasher.update(&ts.to_le_bytes());
-            }
-            for v in &ch_buffer.values {
-                hasher.update(&v.to_le_bytes());
-            }
-            let checksum = hex::encode(hasher.finalize().as_bytes());
 
             channel_data.push(ChannelData {
                 channel_id: channel_id.clone(),
@@ -619,9 +592,9 @@ impl TimeSeriesDb {
                 // Reconstruct values from XOR
                 if values.len() > 1 {
                     let mut prev_bits = values[0].to_bits();
-                    for i in 1..values.len() {
-                        let bits = prev_bits ^ values[i].to_bits();
-                        values[i] = f32::from_bits(bits);
+                    for v in values.iter_mut().skip(1) {
+                        let bits = prev_bits ^ v.to_bits();
+                        *v = f32::from_bits(bits);
                         prev_bits = bits;
                     }
                 }
@@ -777,7 +750,7 @@ impl TimeSeriesDb {
         channel_ids: &[String],
         start_time: DateTime<Utc>,
         end_time: DateTime<Utc>,
-        use_aggregates: bool,
+        _use_aggregates: bool,
     ) -> Result<QueryResult> {
         // Resolve the chunks that overlap the query window. Scope the read
         // guard so it is dropped *before* any `.await` below — `parking_lot`'s
@@ -1315,7 +1288,6 @@ mod tests {
     #[test]
     fn test_delta_compression() {
         let timestamps = vec![1000, 2000, 3000, 4000, 5000];
-        let values = vec![1.0, 2.0, 3.0, 4.0, 5.0];
 
         // Delta encode
         let mut delta_ts = vec![timestamps[0]];

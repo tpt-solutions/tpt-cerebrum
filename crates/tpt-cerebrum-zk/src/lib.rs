@@ -356,7 +356,7 @@ fn serialize_fr_vec(v: &[Fr]) -> Result<Vec<u8>> {
 
 /// Deserialize a vector of field elements from a proof's public-input blob.
 fn deserialize_fr_vec(bytes: &[u8]) -> Result<Vec<Fr>> {
-    Ok(Vec::<Fr>::deserialize_with_mode(&bytes[..], Compress::Yes, Validate::Yes)
+    Ok(Vec::<Fr>::deserialize_with_mode(bytes, Compress::Yes, Validate::Yes)
         .map_err(|e| ZkError::SerializationError(e.to_string()))?)
 }
 
@@ -492,12 +492,12 @@ impl ModularityCircuit {
             )
             .into());
         }
-        for i in 0..n {
-            if adjacency[i][i] {
+        for (i, row) in adjacency.iter().enumerate().take(n) {
+            if row[i] {
                 return Err(ZkError::CircuitError("self-loops are not supported".into()).into());
             }
-            for j in (i + 1)..n {
-                if adjacency[i][j] != adjacency[j][i] {
+            for (j, other) in adjacency.iter().enumerate().take(n).skip(i + 1) {
+                if row[j] != other[i] {
                     return Err(ZkError::CircuitError("adjacency must be symmetric".into()).into());
                 }
             }
@@ -647,12 +647,12 @@ impl RichClubCircuit {
         if !graph_shape_ok(&adjacency, n) {
             return Err(ZkError::CircuitError("adjacency must be square".into()).into());
         }
-        for i in 0..n {
-            if adjacency[i][i] {
+        for (i, row) in adjacency.iter().enumerate().take(n) {
+            if row[i] {
                 return Err(ZkError::CircuitError("self-loops are not supported".into()).into());
             }
-            for j in (i + 1)..n {
-                if adjacency[i][j] != adjacency[j][i] {
+            for (j, other) in adjacency.iter().enumerate().take(n).skip(i + 1) {
+                if row[j] != other[i] {
                     return Err(ZkError::CircuitError("adjacency must be symmetric".into()).into());
                 }
             }
@@ -899,19 +899,17 @@ pub fn run_feasibility_spike() -> Result<()> {
 
     // Create a small test graph: 4 nodes, 3 edges (a path)
     let num_nodes = 4;
-    let adjacency = vec![
-        vec![false, true, false, false],
-        vec![true, false, true, false],
-        vec![false, true, false, true],
-        vec![false, false, true, false],
+    let adjacency = [
+        [false, true, false, false],
+        [true, false, true, false],
+        [false, true, false, true],
+        [false, false, true, false],
     ];
 
     // Flatten upper triangular for undirected graph
     let mut flat_adj = Vec::new();
-    for i in 0..num_nodes {
-        for j in i + 1..num_nodes {
-            flat_adj.push(adjacency[i][j]);
-        }
+    for (i, row) in adjacency.iter().enumerate().take(num_nodes) {
+        flat_adj.extend_from_slice(&row[i + 1..num_nodes]);
     }
 
     let expected_count = 3; // 3 edges in the path
@@ -973,10 +971,8 @@ pub mod verified_export {
     pub fn flatten_upper_tri(adj: &[Vec<bool>]) -> Vec<bool> {
         let n = adj.len();
         let mut out = Vec::with_capacity(n.saturating_mul(n) / 2);
-        for i in 0..n {
-            for j in (i + 1)..n {
-                out.push(adj[i][j]);
-            }
+        for (i, row) in adj.iter().enumerate() {
+            out.extend_from_slice(&row[i + 1..n]);
         }
         out
     }
@@ -1096,14 +1092,11 @@ mod tests {
 
         // Triangle graph: 3 nodes, 3 edges
         let num_nodes = 3;
-        let adjacency =
-            vec![vec![false, true, true], vec![true, false, true], vec![true, true, false]];
+        let adjacency = [[false, true, true], [true, false, true], [true, true, false]];
 
         let mut flat_adj = Vec::new();
-        for i in 0..num_nodes {
-            for j in i + 1..num_nodes {
-                flat_adj.push(adjacency[i][j]);
-            }
+        for (i, row) in adjacency.iter().enumerate().take(num_nodes) {
+            flat_adj.extend_from_slice(&row[i + 1..num_nodes]);
         }
 
         let circuit = EdgeCountCircuit { adjacency: flat_adj, expected_count: 3, num_nodes };
@@ -1181,9 +1174,9 @@ mod tests {
         // K4: every node has degree 3. At k = 2, all four nodes are members and all
         // six edges are internal, so φ = 2·6 / (4·3) = 1.
         let mut adj = vec![vec![false; 4]; 4];
-        for i in 0..4 {
-            for j in 0..4 {
-                adj[i][j] = i != j;
+        for (i, row) in adj.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell = i != j;
             }
         }
         let c = RichClubCircuit::from_graph(adj.clone(), 2).unwrap();
@@ -1301,6 +1294,7 @@ mod export_size_tests {
     use super::*;
 
     /// Undirected ring on `n` nodes, returned as a symmetric adjacency matrix.
+    #[allow(clippy::needless_range_loop)]
     fn ring(n: usize) -> Vec<Vec<bool>> {
         let mut adj = vec![vec![false; n]; n];
         for i in 0..n {
