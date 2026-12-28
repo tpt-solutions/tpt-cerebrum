@@ -34,7 +34,9 @@ jobs:
         run: cargo fmt --all -- --check
       
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        # --all-features is intentionally omitted: it enables tpt-cerebrum-cytos/hdf5,
+        # which needs a system HDF5 install that the CI runner does not have.
+        run: cargo clippy --workspace --all-targets -- -D warnings
       
       - name: Build workspace (std crates)
         run: cargo build --workspace --exclude tpt-cerebrum-stream
