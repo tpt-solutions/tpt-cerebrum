@@ -9,25 +9,13 @@ RUN apt-get update && apt-get install -y \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy workspace files
+# Copy workspace files. The root Cargo.toml lists every crate as a workspace
+# member and [patch.crates-io] points into third_party/, so Cargo needs all of
+# them present even though only the api binary is built. Copy the directories
+# whole rather than a hand-maintained subset, which drifts out of date.
 COPY Cargo.toml Cargo.lock ./
-COPY crates/tpt-cerebrum-api ./crates/tpt-cerebrum-api
-COPY crates/tpt-cerebrum-core ./crates/tpt-cerebrum-core
-COPY crates/tpt-cerebrum-connectome-store ./crates/tpt-cerebrum-connectome-store
-COPY crates/tpt-cerebrum-tsdb ./crates/tpt-cerebrum-tsdb
-COPY crates/tpt-cerebrum-volumetric ./crates/tpt-cerebrum-volumetric
-COPY crates/tpt-cerebrum-capability ./crates/tpt-cerebrum-capability
-COPY crates/tpt-cerebrum-audit ./crates/tpt-cerebrum-audit
-COPY crates/tpt-cerebrum-dicom ./crates/tpt-cerebrum-dicom
-COPY crates/tpt-cerebrum-stream ./crates/tpt-cerebrum-stream
-COPY crates/tpt-cerebrum-nexus ./crates/tpt-cerebrum-nexus
-COPY crates/tpt-cerebrum-chronos ./crates/tpt-cerebrum-chronos
-COPY crates/tpt-cerebrum-cytos ./crates/tpt-cerebrum-cytos
-COPY crates/tpt-cerebrum-simulacrum ./crates/tpt-cerebrum-simulacrum
-COPY crates/tpt-cerebrum-praxis ./crates/tpt-cerebrum-praxis
-COPY crates/tpt-cerebrum-pathos ./crates/tpt-cerebrum-pathos
-COPY crates/tpt-cerebrum-symbiosis ./crates/tpt-cerebrum-symbiosis
-COPY crates/tpt-cerebrum-zk ./crates/tpt-cerebrum-zk
+COPY third_party ./third_party
+COPY crates ./crates
 
 # Build the API binary
 RUN cargo build --release --bin tpt-cerebrum-api
