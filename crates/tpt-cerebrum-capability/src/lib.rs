@@ -15,14 +15,13 @@ use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use parking_lot::RwLock;
 use rand::rngs::OsRng;
-use rand::{Rng, RngCore};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::ZeroizeOnDrop;
 
 /// Errors for capability token operations
 #[derive(Error, Debug)]
@@ -99,6 +98,8 @@ impl DataClass {
         }
     }
 
+    // Not `FromStr`: this is infallible (unknown names become `Custom`).
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
             "structural_mri" => DataClass::StructuralMri,
@@ -159,6 +160,8 @@ impl Action {
         }
     }
 
+    // Not `FromStr`: returns `Option` and treats unknown names as `Custom`.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "read" => Some(Action::Read),
@@ -315,6 +318,7 @@ impl CapabilityToken {
     /// Attenuate (derive) a narrower child token. The child is signed by the root
     /// key, so attenuation requires the root signing key and is performed by the
     /// service that holds it, not by the token holder.
+    #[allow(clippy::too_many_arguments)]
     pub fn attenuate(
         &self,
         resource_class: Option<DataClass>,
@@ -545,7 +549,7 @@ impl RootKeyPair {
     /// Load from PEM-encoded private key
     pub fn from_pem(pem: &str) -> Result<Self> {
         // Simplified - in production use proper PEM parsing
-        let key_bytes = base64::decode(pem)?;
+        let key_bytes = base64::engine::general_purpose::STANDARD.decode(pem)?;
         let signing_key = SigningKey::from_bytes(
             &key_bytes
                 .try_into()
@@ -606,6 +610,11 @@ impl RevocationList {
     /// Get count of revoked tokens
     pub fn len(&self) -> usize {
         self.revoked.read().len()
+    }
+
+    /// Whether no tokens have been revoked
+    pub fn is_empty(&self) -> bool {
+        self.revoked.read().is_empty()
     }
 }
 
@@ -1169,7 +1178,7 @@ mod tests {
             DataClass::StructuralMri,
             Action::Read,
             Duration::from_secs(3600),
-            &root_key.signing_key(),
+            root_key.signing_key(),
             None,
             None,
         )
