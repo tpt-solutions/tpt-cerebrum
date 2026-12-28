@@ -73,11 +73,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run cargo-deny
-        uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
         with:
-          command: check advisories licenses bans sources
-          args: --config deny.toml
+          tool: cargo-deny
+
+      # Run directly rather than via EmbarkStudios/cargo-deny-action: that action
+      # injects --all-features by default, which enables tpt-cerebrum-soma's `http`
+      # feature (reqwest -> native-tls -> openssl) and fails the policy in deny.toml.
+      # deny.toml is discovered from the workspace root automatically.
+      - name: Run cargo-deny
+        run: cargo deny --locked check advisories licenses bans sources
 
   # Gate job: the single check other workflows and branch protection depend on.
   # It only succeeds when every Rust job above has succeeded.
