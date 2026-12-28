@@ -21,10 +21,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use time::OffsetDateTime;
 use ndarray::{Array1, Array2};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::instrument;
 use uuid::Uuid;
 

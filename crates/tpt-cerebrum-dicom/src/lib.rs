@@ -239,7 +239,8 @@ pub fn parse(path: &Path) -> Result<VolumeMetadata> {
 
 /// Parse a NIfTI-1 volume (`.nii`, `.nii.gz`, `.hdr`/`.img`).
 pub fn parse_nifti(path: &Path) -> Result<VolumeMetadata> {
-    let obj = nifti::ReaderOptions::new().read_file(path)
+    let obj = nifti::ReaderOptions::new()
+        .read_file(path)
         .map_err(|e| DicomError::NiftiRead(e.to_string()))?;
     let header = obj.header();
 
@@ -410,10 +411,7 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
 
 /// Build an affine from DICOM `ImagePositionPatient` (IPP, the origin) and
 /// `ImageOrientationPatient` (IOP, the direction cosines).
-fn affine_from_dicom(
-    obj: &DicomTags,
-    voxel_sizes_mm: [f32; 3],
-) -> Option<Matrix4<f32>> {
+fn affine_from_dicom(obj: &DicomTags, voxel_sizes_mm: [f32; 3]) -> Option<Matrix4<f32>> {
     let ipp = tag_vec3_f32(obj, "ImagePositionPatient")?;
     let iop = tag_vec6_f32(obj, "ImageOrientationPatient")?;
     if iop.iter().any(|v| !v.is_finite()) {

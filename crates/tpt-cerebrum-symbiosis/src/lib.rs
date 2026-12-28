@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
-use time::OffsetDateTime;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::info;
 use uuid::Uuid;
 
@@ -240,7 +240,8 @@ impl SymbiosisModule {
             decoder_id: Uuid::new_v4().to_string(),
             subject_id: subject_id.to_string(),
             session_id: session_id.to_string(),
-            timestamp_ns: i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap_or(0),
+            timestamp_ns: i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos())
+                .unwrap_or(0),
             kinematics,
             confidence: 0.8,
             latency_ms,

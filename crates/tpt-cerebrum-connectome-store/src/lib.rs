@@ -13,7 +13,6 @@ use std::hash::Hash;
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
-use time::OffsetDateTime;
 use indexmap::IndexMap;
 use parking_lot::RwLock;
 use petgraph::graph::UnGraph;
@@ -21,6 +20,7 @@ use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
 use sprs::CsMat;
 use thiserror::Error;
+use time::OffsetDateTime;
 use tpt_math_linalg_dense::DMatrix;
 
 /// Errors for connectome store operations

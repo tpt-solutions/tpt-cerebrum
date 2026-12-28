@@ -15,8 +15,8 @@ use crate::web::{
     Response, Router, State, StatusCode,
 };
 use anyhow::Result;
-use time::OffsetDateTime;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome};
@@ -2383,7 +2383,8 @@ impl From<tpt_cerebrum_audit::AuditEvent> for AuditEventResponse {
             cohort_id: e.cohort_scope,
             query_fingerprint: e.query_fingerprint,
             outcome: e.outcome,
-            timestamp: OffsetDateTime::from_unix_timestamp_nanos(i128::from(e.timestamp_ns)).expect("i64 nanoseconds are always in range"),
+            timestamp: OffsetDateTime::from_unix_timestamp_nanos(i128::from(e.timestamp_ns))
+                .expect("i64 nanoseconds are always in range"),
         }
     }
 }

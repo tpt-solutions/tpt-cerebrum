@@ -175,10 +175,7 @@ fn header(bytes: &[u8], pos: usize, implicit: bool) -> Result<Header, String> {
     } else {
         (pos + 8, u32::from(read_u16(bytes, pos + 6)?))
     };
-    Ok(Header {
-        value_start,
-        length: (len != UNDEFINED_LENGTH).then_some(len as usize),
-    })
+    Ok(Header { value_start, length: (len != UNDEFINED_LENGTH).then_some(len as usize) })
 }
 
 /// End offset of the element whose header is `header`, skipping sequences as needed.

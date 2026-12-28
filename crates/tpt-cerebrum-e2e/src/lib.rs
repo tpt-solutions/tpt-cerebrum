@@ -13,9 +13,9 @@
 //! Postgres) so they run in CI without external services.
 
 #[cfg(test)]
-use time::OffsetDateTime;
-#[cfg(test)]
 use tempfile::tempdir;
+#[cfg(test)]
+use time::OffsetDateTime;
 #[cfg(test)]
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, ConnectomeStore};
 #[cfg(test)]

@@ -15,13 +15,13 @@ use std::time::Duration;
 use ahash::AHashMap;
 use anyhow::{Context, Result};
 use blake3::Hasher as Blake3Hasher;
-use time::OffsetDateTime;
 use lz4_flex::block::{compress as lz4_block_compress, decompress as lz4_block_decompress};
 use parking_lot::{Mutex, RwLock};
 use postcard::{from_bytes, to_stdvec};
 use serde::{Deserialize, Serialize};
 use snap::raw::{Decoder as SnapDecoder, Encoder as SnapEncoder};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::{info, warn};
 use uuid::Uuid;
 use zstd::bulk::{compress as zstd_block_compress, decompress as zstd_block_decompress};
@@ -413,8 +413,10 @@ impl TimeSeriesDb {
         // samples carry timestamps ahead of the flush instant.
         let data_start_ns = all_timestamps.iter().cloned().min().unwrap_or(0);
         let data_end_ns = all_timestamps.iter().cloned().max().unwrap_or(0);
-        let start_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_start_ns)).expect("i64 nanoseconds are always in range");
-        let end_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_end_ns)).expect("i64 nanoseconds are always in range");
+        let start_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_start_ns))
+            .expect("i64 nanoseconds are always in range");
+        let end_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_end_ns))
+            .expect("i64 nanoseconds are always in range");
 
         // Compute overall checksum
         let mut hasher = Blake3Hasher::new();
@@ -1450,8 +1452,10 @@ mod tests {
         }
         session.commit().unwrap();
 
-        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000)).expect("i64 nanoseconds are always in range");
-        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(t + 1_000_000)).expect("i64 nanoseconds are always in range");
+        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000))
+            .expect("i64 nanoseconds are always in range");
+        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(t + 1_000_000))
+            .expect("i64 nanoseconds are always in range");
         let result =
             db.query("subj", "sess", &["ch0".to_string()], start, end, true).await.unwrap();
         let (_, vals) = &result.channels["ch0"];
@@ -1480,8 +1484,10 @@ mod tests {
         session.write("ch0", &[base_ns, base_ns + 1_000_000], &[1.0f32, 2.0f32]).unwrap();
         session.commit().unwrap();
 
-        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000)).expect("i64 nanoseconds are always in range");
-        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns + 2_000_000)).expect("i64 nanoseconds are always in range");
+        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000))
+            .expect("i64 nanoseconds are always in range");
+        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns + 2_000_000))
+            .expect("i64 nanoseconds are always in range");
         let result = db.query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0).await;
         assert!(result.is_err(), "zero window_ms must error, not panic");
     }

@@ -13,12 +13,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use time::OffsetDateTime;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::{info, warn};
 use uuid::Uuid;
 use zeroize::ZeroizeOnDrop;
@@ -426,7 +426,8 @@ impl CapabilityToken {
         // Check expiry
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         if now > self.expiry_ns {
-            let expiry = OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns)).expect("i64 nanoseconds are always in range");
+            let expiry = OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns))
+                .expect("i64 nanoseconds are always in range");
             return Err(CapabilityError::Expired(expiry).into());
         }
 
@@ -453,12 +454,14 @@ impl CapabilityToken {
 
     /// Get expiry as DateTime
     pub fn expiry(&self) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns)).expect("i64 nanoseconds are always in range")
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns))
+            .expect("i64 nanoseconds are always in range")
     }
 
     /// Get issued time as DateTime
     pub fn issued_at(&self) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.issued_at_ns)).expect("i64 nanoseconds are always in range")
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.issued_at_ns))
+            .expect("i64 nanoseconds are always in range")
     }
 
     /// Check if token has scope for given resource/action

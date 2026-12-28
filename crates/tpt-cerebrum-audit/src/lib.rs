@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use time::OffsetDateTime;
 use parking_lot::{Mutex, RwLock};
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::{debug, info};
 use uuid::Uuid;
 
@@ -187,7 +187,8 @@ impl AuditEvent {
 
     /// Get timestamp as DateTime
     pub fn timestamp(&self) -> OffsetDateTime {
-        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.timestamp_ns)).expect("i64 nanoseconds are always in range")
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.timestamp_ns))
+            .expect("i64 nanoseconds are always in range")
     }
 }
 
@@ -805,8 +806,10 @@ impl Cli {
                 println!("Exported {} events to {}", count, output);
             }
             Commands::Report { subject, cohort, start, end, output } => {
-                let start_dt = OffsetDateTime::parse(&start, &time::format_description::well_known::Rfc3339)?;
-                let end_dt = OffsetDateTime::parse(&end, &time::format_description::well_known::Rfc3339)?;
+                let start_dt =
+                    OffsetDateTime::parse(&start, &time::format_description::well_known::Rfc3339)?;
+                let end_dt =
+                    OffsetDateTime::parse(&end, &time::format_description::well_known::Rfc3339)?;
 
                 let report = ledger.compliance_report(
                     subject.as_deref(),

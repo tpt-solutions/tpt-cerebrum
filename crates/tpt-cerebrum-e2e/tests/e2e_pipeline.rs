@@ -2,8 +2,8 @@
 //!
 //! Run with `cargo test -p tpt-cerebrum-e2e`.
 
-use time::{Duration, OffsetDateTime};
 use tempfile::tempdir;
+use time::{Duration, OffsetDateTime};
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, EdgeType};
 use tpt_cerebrum_dicom::{parse_nifti, validate, ImageFormat, VolumeDataType};
 use tpt_cerebrum_stream::filter_design::butterworth_bandpass;
