@@ -74,7 +74,15 @@ async fn e2e_ephys_stream_to_tsdb() {
     assert!(filtered.iter().any(|v| *v != 0.0), "FIR filter must produce output");
 
     // 2. Ingest the (filtered) samples into the high-frequency TSDB.
-    let db = TimeSeriesDb::new(TsdbConfig::default()).await.unwrap();
+    // Fresh directory per run: the default config writes to ./data/tsdb, which persists
+    // across runs and made this test fail on its second run.
+    let tsdb_dir = tempdir().unwrap();
+    let db = TimeSeriesDb::new(TsdbConfig {
+        data_dir: tsdb_dir.path().to_path_buf(),
+        ..TsdbConfig::default()
+    })
+    .await
+    .unwrap();
     db.register_channel(ChannelMetadata {
         id: "ch_0".to_string(),
         name: "Fz".to_string(),
