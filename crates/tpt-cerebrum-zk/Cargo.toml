@@ -15,7 +15,7 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 uuid = { workspace = true }
 ark-bn254 = { workspace = true }
 ark-ec = { workspace = true }
@@ -25,7 +25,6 @@ ark-r1cs-std = { workspace = true }
 ark-relations = { workspace = true }
 ark-serialize = { workspace = true }
 ark-std = { workspace = true }
-arkworks-gadgets = { workspace = true }
 rand = { workspace = true }
 blake3 = { workspace = true }
 parking_lot = { workspace = true }

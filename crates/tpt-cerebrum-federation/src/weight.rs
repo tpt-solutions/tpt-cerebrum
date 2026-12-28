@@ -90,7 +90,7 @@ pub struct WeightUpdateEnvelope {
     pub mac: [u8; 32],
     /// Ed25519 signature over `mac || scope_canonical`.
     pub signature: Vec<u8>,
-    /// Ciphertext (bincode of `Vec<f32>` weights), encrypted with the keystream.
+    /// Ciphertext (postcard encoding of `Vec<f32>` weights), encrypted with the keystream.
     pub ciphertext: Vec<u8>,
 }
 
@@ -149,7 +149,7 @@ pub fn seal_weights(
     sender_site: &str,
     signing_key: &SigningKey,
 ) -> Result<WeightUpdateEnvelope, WeightExchangeError> {
-    let plaintext = bincode::serialize(weights)
+    let plaintext = postcard::to_allocvec(weights)
         .map_err(|e| WeightExchangeError::Serialization(e.to_string()))?;
     let mut ciphertext = plaintext;
     let nonce: [u8; 12] = rand::random();
@@ -206,12 +206,12 @@ pub fn open_weights(
     // Decrypt.
     let mut plaintext = envelope.ciphertext.clone();
     apply_keystream(key.inner(), &envelope.nonce, &mut plaintext);
-    bincode::deserialize(&plaintext).map_err(|e| WeightExchangeError::Decryption(e.to_string()))
+    postcard::from_bytes(&plaintext).map_err(|e| WeightExchangeError::Decryption(e.to_string()))
 }
 
 /// Convenience: hash the weights for a tamper-evident ledger record.
 pub fn weights_digest(weights: &[f32]) -> Hash {
-    let bytes = bincode::serialize(weights).expect("weights serialize");
+    let bytes = postcard::to_allocvec(weights).expect("weights serialize");
     blake3::hash(&bytes)
 }
 

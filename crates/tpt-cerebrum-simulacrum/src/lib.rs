@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ndarray::{Array1, Array2};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -113,7 +113,7 @@ pub struct SimulationResult {
     pub voltage_traces: Option<Array2<f32>>, // [time][neuron]
     pub lfp_proxy: Option<Array1<f32>>,
     pub metadata: HashMap<String, String>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// The simulacrum module for biophysical simulation
@@ -207,7 +207,7 @@ impl SimulacrumModule {
             voltage_traces,
             lfp_proxy: lfp,
             metadata,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         };
 
         // Phase 3 write-back: land trajectories in TSDB and the run + connectome
@@ -310,7 +310,7 @@ impl SimulacrumModule {
             voltage_traces: None,
             lfp_proxy: Some(lfp_arr),
             metadata,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         };
 
         // Phase 3 write-back: a neural-mass run is built on the macro-scale

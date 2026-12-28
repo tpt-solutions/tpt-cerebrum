@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -70,7 +70,7 @@ pub struct ProteopathyResult {
     pub config: ProteopathyConfig,
     pub concentration_over_time: Array2<f32>, // [time x region]
     pub final_burden: HashMap<String, f32>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// BrainAGE result
@@ -81,7 +81,7 @@ pub struct BrainAgeResult {
     pub predicted_brain_age: f32,
     pub brain_age_gap: f32,
     pub feature_importance: HashMap<String, f32>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Tumor infiltration result
@@ -92,7 +92,7 @@ pub struct TumorInfiltrationResult {
     pub infiltration_map: HashMap<String, f32>, // region -> infiltration probability
     pub wm_disruption: HashMap<String, f32>,    // tract -> disruption score
     pub bbb_permeability: HashMap<String, f32>, // region -> permeability
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 #[repr(u8)]
@@ -112,7 +112,7 @@ pub struct MetabolicResult {
     pub cmrglc: HashMap<String, f32>, // region -> cerebral metabolic rate of glucose
     pub insulin_resistance_index: Option<f32>,
     pub neurovascular_uncoupling: HashMap<String, f32>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// The pathos module for translational pathology
@@ -209,7 +209,7 @@ impl PathosModule {
             config,
             concentration_over_time,
             final_burden,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -275,7 +275,7 @@ impl PathosModule {
             predicted_brain_age: predicted,
             brain_age_gap: gap,
             feature_importance: model.feature_importance(),
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -378,7 +378,7 @@ impl PathosModule {
             cmrglc,
             insulin_resistance_index: Some(iri),
             neurovascular_uncoupling: nu,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 

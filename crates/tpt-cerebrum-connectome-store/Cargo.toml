@@ -18,10 +18,9 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
-sled = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 figment = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 uuid = { workspace = true }
 parking_lot = { workspace = true }
 petgraph = { workspace = true }
@@ -30,7 +29,6 @@ tpt-math-linalg-dense = { workspace = true }
 ndarray = { workspace = true }
 
 # Additional
-bincode = { version = "1.3", features = [] }
 lz4_flex = { workspace = true }
 xxhash-rust = "0.8"
 ahash = { workspace = true }

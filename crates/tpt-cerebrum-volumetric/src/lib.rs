@@ -12,8 +12,8 @@ use std::path::Path;
 use anyhow::Result;
 use blake3::Hasher as Blake3Hasher;
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
-use nifti::{InMemNiftiObject, IntoNdArray, NiftiObject};
+use time::OffsetDateTime;
+use nifti::{IntoNdArray, NiftiObject};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -78,7 +78,7 @@ pub struct VolumetricMetadata {
     pub affine: [[f32; 4]; 4], // Voxel-to-world (MNI152) transform
     pub checksum: String,      // Blake3 of raw data
     pub size_bytes: u64,
-    pub stored_at: DateTime<Utc>,
+    pub stored_at: OffsetDateTime,
     pub custom: HashMap<String, String>,
 }
 
@@ -214,7 +214,7 @@ impl VolumetricStore {
             affine,
             checksum,
             size_bytes: file_path.metadata()?.len(),
-            stored_at: Utc::now(),
+            stored_at: OffsetDateTime::now_utc(),
             custom: HashMap::new(),
         };
 
@@ -697,9 +697,9 @@ mod tests {
 /// mismatch between the stored metadata and the file cannot silently produce
 /// a Zarr array with the wrong contents.
 fn read_nifti_f32(path: &Path, expected: [usize; 3]) -> Result<Vec<f32>> {
-    let object = InMemNiftiObject::from_file(path)?;
+    let object = nifti::ReaderOptions::new().read_file(path)?;
     let volume = object.into_volume();
-    let array = volume.to_ndarray::<f32>()?;
+    let array = volume.into_ndarray::<f32>()?;
 
     if array.ndim() != 3 {
         return Err(VolumetricError::ShapeMismatch(format!(

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -102,7 +102,7 @@ pub struct ElectricFieldResult {
     pub activated_volume_mm3: f32,
     pub target_coverage: f32,
     pub off_target_effects: HashMap<String, f32>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Neuroprosthetics configuration
@@ -240,7 +240,7 @@ impl SymbiosisModule {
             decoder_id: Uuid::new_v4().to_string(),
             subject_id: subject_id.to_string(),
             session_id: session_id.to_string(),
-            timestamp_ns: Utc::now().timestamp_nanos_opt().unwrap_or(0),
+            timestamp_ns: i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap_or(0),
             kinematics,
             confidence: 0.8,
             latency_ms,
@@ -349,7 +349,7 @@ impl SymbiosisModule {
             activated_volume_mm3,
             target_coverage,
             off_target_effects,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 

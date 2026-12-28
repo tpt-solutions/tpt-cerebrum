@@ -10,7 +10,15 @@ all-features = false
 [advisories]
 version = 2
 db-urls = ["https://github.com/rustsec/advisory-db"]
-ignore = []
+# Each entry must name a reason. Remove an entry as soon as a fixed upstream release exists.
+#   RUSTSEC-2024-0388 (derivative)  <- ark-crypto-primitives 0.6.1 (latest) <- ark-groth16 <- tpt-cerebrum-zk.
+#                                     Unmaintained, not a vulnerability. Clears when arkworks drops derivative.
+#   RUSTSEC-2026-0543 (chrono)      <- object_store 0.14.3 (latest) <- core, tsdb, volumetric.
+#                                     Unmaintained, not a vulnerability. Clears when object_store drops chrono.
+ignore = [
+    { id = "RUSTSEC-2024-0388", reason = "derivative is unmaintained, not vulnerable; only reachable via ark-groth16 in tpt-cerebrum-zk, no fixed upstream release exists" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; only reachable via object_store 0.14.3 (latest release), no fixed upstream release exists" },
+]
 
 [licenses]
 version = 2

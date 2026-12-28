@@ -105,7 +105,7 @@ pub fn model_tumor_infiltration(
         infiltration_map,
         wm_disruption,
         bbb_permeability,
-        computed_at: chrono::Utc::now(),
+        computed_at: time::OffsetDateTime::now_utc(),
     }
 }
 

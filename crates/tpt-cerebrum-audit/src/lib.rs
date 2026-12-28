@@ -10,20 +10,27 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sled::Db;
+use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use thiserror::Error;
 use tracing::{debug, info};
 use uuid::Uuid;
+
+/// One JSON-encoded event per sequence number. `u64` keys sort numerically,
+/// so range and full scans return events in sequence order.
+const EVENTS: TableDefinition<u64, &[u8]> = TableDefinition::new("events");
+
+/// File name of the ledger database inside the configured storage directory.
+const LEDGER_FILE: &str = "ledger.redb";
 
 /// Errors for audit operations
 #[derive(Error, Debug)]
 pub enum AuditError {
     #[error("Database error: {0}")]
-    Database(#[from] sled::Error),
+    Database(#[from] redb::Error),
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
     #[error("Chain integrity violation at index {index}: expected {expected}, got {actual}")]
@@ -179,14 +186,52 @@ impl AuditEvent {
     }
 
     /// Get timestamp as DateTime
-    pub fn timestamp(&self) -> DateTime<Utc> {
-        DateTime::from_timestamp_nanos(self.timestamp_ns)
+    pub fn timestamp(&self) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.timestamp_ns)).expect("i64 nanoseconds are always in range")
     }
+}
+
+/// Insert one serialized event at `sequence` and commit durably.
+fn store_put(db: &Database, sequence: u64, value: &[u8]) -> Result<()> {
+    let txn = db.begin_write()?;
+    {
+        let mut table = txn.open_table(EVENTS)?;
+        table.insert(sequence, value)?;
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// Fetch the serialized event stored at `sequence`, if any.
+fn store_get(db: &Database, sequence: u64) -> Result<Option<Vec<u8>>> {
+    let txn = db.begin_read()?;
+    let table = txn.open_table(EVENTS)?;
+    let value = table.get(sequence)?.map(|guard| guard.value().to_vec());
+    Ok(value)
+}
+
+/// Serialized events with sequence numbers in `start..=end`, in sequence order.
+fn scan_range(db: &Database, start: u64, end: u64) -> Result<Vec<Vec<u8>>> {
+    let txn = db.begin_read()?;
+    let table = txn.open_table(EVENTS)?;
+    let mut values = Vec::new();
+    for entry in table.range(start..=end)? {
+        let (_, value) = entry?;
+        values.push(value.value().to_vec());
+    }
+    Ok(values)
+}
+
+/// Number of stored events.
+fn store_len(db: &Database) -> Result<usize> {
+    let txn = db.begin_read()?;
+    let table = txn.open_table(EVENTS)?;
+    Ok(table.len()? as usize)
 }
 
 /// Audit ledger with hash-chained storage
 pub struct AuditLedger {
-    db: Db,
+    db: Database,
     latest_hash: Arc<RwLock<Option<String>>>,
     latest_sequence: Arc<RwLock<u64>>,
     // Serializes the whole append critical section so concurrent callers cannot
@@ -202,7 +247,15 @@ impl AuditLedger {
 
     /// Open or create an audit ledger at the given path
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let db = sled::open(path)?;
+        // The storage path is a directory that holds the ledger file.
+        std::fs::create_dir_all(path.as_ref())?;
+        let db = Database::create(path.as_ref().join(LEDGER_FILE))?;
+        {
+            // Create the events table up front so read transactions can open it.
+            let txn = db.begin_write()?;
+            txn.open_table(EVENTS)?;
+            txn.commit()?;
+        }
 
         // Initialize state from existing data
         let (latest_hash, latest_sequence) = Self::load_state(&db)?;
@@ -216,13 +269,12 @@ impl AuditLedger {
     }
 
     /// Load latest state from database
-    fn load_state(db: &Db) -> Result<(Option<String>, u64)> {
+    fn load_state(db: &Database) -> Result<(Option<String>, u64)> {
         let mut latest_hash = None;
         let mut latest_sequence = 0;
 
         // Scan for the highest sequence number
-        for result in db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             if event.sequence > latest_sequence {
                 latest_sequence = event.sequence;
@@ -272,10 +324,8 @@ impl AuditLedger {
         );
 
         // Serialize and store
-        let key = sequence.to_be_bytes();
         let value = serde_json::to_vec(&event)?;
-        self.db.insert(key, value)?;
-        self.db.flush()?;
+        store_put(&self.db, sequence, &value)?;
 
         // Update latest state atomically with the persisted row.
         *self.latest_hash.write() = Some(event.row_hash.clone());
@@ -287,8 +337,7 @@ impl AuditLedger {
 
     /// Get an event by sequence number
     pub fn get(&self, sequence: u64) -> Result<Option<AuditEvent>> {
-        let key = sequence.to_be_bytes();
-        match self.db.get(key)? {
+        match store_get(&self.db, sequence)? {
             Some(value) => {
                 let event: AuditEvent = serde_json::from_slice(&value)?;
                 Ok(Some(event))
@@ -300,11 +349,7 @@ impl AuditLedger {
     /// Get events in a range
     pub fn range(&self, start: u64, end: u64) -> Result<Vec<AuditEvent>> {
         let mut events = Vec::new();
-        let start_key = start.to_be_bytes();
-        let end_key = end.to_be_bytes();
-
-        for result in self.db.range(start_key..=end_key) {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, start, end)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             events.push(event);
         }
@@ -315,8 +360,7 @@ impl AuditLedger {
     /// Get events by actor
     pub fn by_actor(&self, actor: &str) -> Result<Vec<AuditEvent>> {
         let mut events = Vec::new();
-        for result in self.db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             if event.actor == actor {
                 events.push(event);
@@ -328,8 +372,7 @@ impl AuditLedger {
     /// Get events by resource class
     pub fn by_resource(&self, resource_class: &str) -> Result<Vec<AuditEvent>> {
         let mut events = Vec::new();
-        for result in self.db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             if event.resource_class == resource_class {
                 events.push(event);
@@ -341,8 +384,7 @@ impl AuditLedger {
     /// Get events by subject/cohort scope
     pub fn by_scope(&self, subject: Option<&str>, cohort: Option<&str>) -> Result<Vec<AuditEvent>> {
         let mut events = Vec::new();
-        for result in self.db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             let subject_match = subject.is_none_or(|s| event.subject_scope.as_deref() == Some(s));
             let cohort_match = cohort.is_none_or(|c| event.cohort_scope.as_deref() == Some(c));
@@ -356,8 +398,7 @@ impl AuditLedger {
     /// Get events in time range
     pub fn by_time_range(&self, start_ns: i64, end_ns: i64) -> Result<Vec<AuditEvent>> {
         let mut events = Vec::new();
-        for result in self.db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
             if event.timestamp_ns >= start_ns && event.timestamp_ns <= end_ns {
                 events.push(event);
@@ -371,8 +412,7 @@ impl AuditLedger {
         let mut prev_hash: Option<String> = None;
         let mut expected_sequence = 1;
 
-        for result in self.db.iter() {
-            let (_key, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             let event: AuditEvent = serde_json::from_slice(&value)?;
 
             // Check sequence continuity
@@ -424,8 +464,8 @@ impl AuditLedger {
     }
 
     /// Get total event count
-    pub fn count(&self) -> usize {
-        self.db.len()
+    pub fn count(&self) -> Result<usize> {
+        store_len(&self.db)
     }
 
     /// Append a pre-built audit event draft, finalizing its sequence number and chain hash.
@@ -450,10 +490,8 @@ impl AuditLedger {
             sequence,
         );
 
-        let key = sequence.to_be_bytes();
         let value = serde_json::to_vec(&event)?;
-        self.db.insert(key, value)?;
-        self.db.flush()?;
+        store_put(&self.db, sequence, &value)?;
 
         *self.latest_hash.write() = Some(event.row_hash.clone());
         *self.latest_sequence.write() = sequence;
@@ -468,10 +506,8 @@ impl AuditLedger {
     /// replicated event is byte-identical to the one in the source ledger — which is
     /// what makes local/central reconciliation by event id + row hash meaningful.
     pub fn import_event(&self, event: &AuditEvent) -> Result<()> {
-        let key = event.sequence.to_be_bytes();
         let value = serde_json::to_vec(event)?;
-        self.db.insert(key, value)?;
-        self.db.flush()?;
+        store_put(&self.db, event.sequence, &value)?;
 
         let mut ls = self.latest_sequence.write();
         if event.sequence > *ls {
@@ -493,8 +529,8 @@ impl AuditLedger {
         &self,
         subject: Option<&str>,
         cohort: Option<&str>,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: OffsetDateTime,
+        end: OffsetDateTime,
     ) -> Result<ComplianceReport> {
         self.compliance_report(subject, cohort, start, end)
     }
@@ -506,8 +542,7 @@ impl AuditLedger {
         let mut writer = BufWriter::new(file);
         let mut count = 0;
 
-        for result in self.db.iter() {
-            let (_, value) = result?;
+        for value in scan_range(&self.db, 0, u64::MAX)? {
             writer.write_all(&value)?;
             writer.write_all(b"\n")?;
             count += 1;
@@ -523,11 +558,11 @@ impl AuditLedger {
         &self,
         subject: Option<&str>,
         cohort: Option<&str>,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: OffsetDateTime,
+        end: OffsetDateTime,
     ) -> Result<ComplianceReport> {
-        let start_ns = start.timestamp_nanos_opt().unwrap_or(0);
-        let end_ns = end.timestamp_nanos_opt().unwrap_or(i64::MAX);
+        let start_ns = i64::try_from(start.unix_timestamp_nanos()).unwrap_or(0);
+        let end_ns = i64::try_from(end.unix_timestamp_nanos()).unwrap_or(i64::MAX);
 
         let events = self.by_time_range(start_ns, end_ns)?;
         let filtered: Vec<_> = events
@@ -568,8 +603,8 @@ impl AuditLedger {
 pub struct ComplianceReport {
     pub subject: Option<String>,
     pub cohort: Option<String>,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub start: OffsetDateTime,
+    pub end: OffsetDateTime,
     pub total_events: usize,
     pub by_action: HashMap<String, usize>,
     pub by_resource: HashMap<String, usize>,
@@ -770,8 +805,8 @@ impl Cli {
                 println!("Exported {} events to {}", count, output);
             }
             Commands::Report { subject, cohort, start, end, output } => {
-                let start_dt = chrono::DateTime::parse_from_rfc3339(&start)?.with_timezone(&Utc);
-                let end_dt = chrono::DateTime::parse_from_rfc3339(&end)?.with_timezone(&Utc);
+                let start_dt = OffsetDateTime::parse(&start, &time::format_description::well_known::Rfc3339)?;
+                let end_dt = OffsetDateTime::parse(&end, &time::format_description::well_known::Rfc3339)?;
 
                 let report = ledger.compliance_report(
                     subject.as_deref(),
@@ -794,7 +829,12 @@ impl Cli {
                 for event in events {
                     println!(
                         "{} [{}] {} {} -> {}",
-                        event.timestamp().format("%Y-%m-%d %H:%M:%S"),
+                        event
+                            .timestamp()
+                            .format(&time::macros::format_description!(
+                                "[year]-[month]-[day] [hour]:[minute]:[second]"
+                            ))
+                            .unwrap_or_default(),
                         event.sequence,
                         event.actor,
                         event.action,
@@ -928,11 +968,10 @@ mod tests {
             .unwrap();
 
         // Corrupt the database directly
-        let key = 1u64.to_be_bytes();
         let mut event: AuditEvent =
-            serde_json::from_slice(&ledger.db.get(key).unwrap().unwrap()).unwrap();
+            serde_json::from_slice(&store_get(&ledger.db, 1).unwrap().unwrap()).unwrap();
         event.actor = "tampered".to_string();
-        ledger.db.insert(key, serde_json::to_vec(&event).unwrap()).unwrap();
+        store_put(&ledger.db, 1, &serde_json::to_vec(&event).unwrap()).unwrap();
 
         // Verification should fail
         assert!(ledger.verify_integrity().is_err());
@@ -943,9 +982,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
-        let now = Utc::now();
-        let start = now - chrono::Duration::hours(1);
-        let end = now + chrono::Duration::hours(1);
+        let now = OffsetDateTime::now_utc();
+        let start = now - time::Duration::hours(1);
+        let end = now + time::Duration::hours(1);
 
         ledger
             .append(

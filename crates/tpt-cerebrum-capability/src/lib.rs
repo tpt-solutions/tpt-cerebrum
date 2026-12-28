@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::rngs::OsRng;
 use rand::Rng;
@@ -31,7 +31,7 @@ pub enum CapabilityError {
     #[error("Invalid signature")]
     InvalidSignature,
     #[error("Token expired at {0}")]
-    Expired(DateTime<Utc>),
+    Expired(OffsetDateTime),
     #[error("Token revoked")]
     Revoked,
     #[error("Insufficient scope: required {required}, have {actual}")]
@@ -426,7 +426,7 @@ impl CapabilityToken {
         // Check expiry
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         if now > self.expiry_ns {
-            let expiry = DateTime::from_timestamp_nanos(self.expiry_ns);
+            let expiry = OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns)).expect("i64 nanoseconds are always in range");
             return Err(CapabilityError::Expired(expiry).into());
         }
 
@@ -452,13 +452,13 @@ impl CapabilityToken {
     }
 
     /// Get expiry as DateTime
-    pub fn expiry(&self) -> DateTime<Utc> {
-        DateTime::from_timestamp_nanos(self.expiry_ns)
+    pub fn expiry(&self) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.expiry_ns)).expect("i64 nanoseconds are always in range")
     }
 
     /// Get issued time as DateTime
-    pub fn issued_at(&self) -> DateTime<Utc> {
-        DateTime::from_timestamp_nanos(self.issued_at_ns)
+    pub fn issued_at(&self) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(self.issued_at_ns)).expect("i64 nanoseconds are always in range")
     }
 
     /// Check if token has scope for given resource/action
@@ -580,7 +580,7 @@ impl ZeroizeOnDrop for RootKeyPair {}
 /// Revocation list (nonce-based)
 #[derive(Default, Clone)]
 pub struct RevocationList {
-    revoked: Arc<parking_lot::RwLock<HashMap<String, DateTime<Utc>>>>,
+    revoked: Arc<parking_lot::RwLock<HashMap<String, OffsetDateTime>>>,
 }
 
 impl RevocationList {
@@ -591,7 +591,7 @@ impl RevocationList {
     /// Revoke a token by its nonce (token_id)
     pub fn revoke(&self, token_id: &str) {
         let mut revoked = self.revoked.write();
-        revoked.insert(token_id.to_string(), Utc::now());
+        revoked.insert(token_id.to_string(), OffsetDateTime::now_utc());
     }
 
     /// Check if a token is revoked
@@ -603,7 +603,7 @@ impl RevocationList {
     /// Clean up old revocations (older than max_age)
     pub fn cleanup(&self, max_age: Duration) {
         let mut revoked = self.revoked.write();
-        let cutoff = Utc::now() - chrono::Duration::from_std(max_age).unwrap();
+        let cutoff = OffsetDateTime::now_utc() - time::Duration::try_from(max_age).unwrap();
         revoked.retain(|_, &mut revoked_at| revoked_at > cutoff);
     }
 

@@ -15,7 +15,7 @@ use std::time::Duration;
 use ahash::AHashMap;
 use anyhow::{Context, Result};
 use blake3::Hasher as Blake3Hasher;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use lz4_flex::block::{compress as lz4_block_compress, decompress as lz4_block_decompress};
 use parking_lot::{Mutex, RwLock};
 use postcard::{from_bytes, to_stdvec};
@@ -122,13 +122,13 @@ pub struct TimeSeriesChunk {
     pub chunk_id: String,
     pub subject_id: String,
     pub session_id: String,
-    pub start_time: DateTime<Utc>,
-    pub end_time: DateTime<Utc>,
+    pub start_time: OffsetDateTime,
+    pub end_time: OffsetDateTime,
     pub sample_count: usize,
     pub channels: Vec<ChannelData>,
     pub compression: CompressionType,
     pub checksum: String, // Blake3 of uncompressed data
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 /// Per-channel data within a chunk
@@ -152,7 +152,7 @@ pub struct AggregateView {
     pub window_ms: u64,
     pub timestamps: Vec<i64>, // Window start times
     pub values: Vec<f32>,     // Aggregated values
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -200,7 +200,7 @@ impl Default for TsdbConfig {
 struct ChunkBuffer {
     subject_id: String,
     session_id: String,
-    start_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
     channel_buffers: AHashMap<String, ChannelBuffer>,
     sample_count: usize,
 }
@@ -233,8 +233,8 @@ struct ChunkMetadata {
     chunk_id: String,
     subject_id: String,
     session_id: String,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     sample_count: usize,
     channel_ids: Vec<String>,
     file_path: PathBuf,
@@ -296,7 +296,7 @@ impl TimeSeriesDb {
         let chunk_buffer = ChunkBuffer {
             subject_id,
             session_id,
-            start_time: Utc::now(),
+            start_time: OffsetDateTime::now_utc(),
             channel_buffers: AHashMap::new(),
             sample_count: 0,
         };
@@ -348,7 +348,7 @@ impl TimeSeriesDb {
 
         // Check if we should flush based on chunk duration
         let elapsed =
-            Utc::now().signed_duration_since(chunk_buffer.start_time).num_milliseconds() as u64;
+            (OffsetDateTime::now_utc() - chunk_buffer.start_time).whole_milliseconds() as u64;
         if elapsed >= self.config.chunk_duration_ms {
             let subject_id = chunk_buffer.subject_id.clone();
             let session_id = chunk_buffer.session_id.clone();
@@ -360,7 +360,7 @@ impl TimeSeriesDb {
             *buffer = Some(ChunkBuffer {
                 subject_id,
                 session_id,
-                start_time: Utc::now(),
+                start_time: OffsetDateTime::now_utc(),
                 channel_buffers: AHashMap::new(),
                 sample_count: 0,
             });
@@ -413,8 +413,8 @@ impl TimeSeriesDb {
         // samples carry timestamps ahead of the flush instant.
         let data_start_ns = all_timestamps.iter().cloned().min().unwrap_or(0);
         let data_end_ns = all_timestamps.iter().cloned().max().unwrap_or(0);
-        let start_time = DateTime::<Utc>::from_timestamp_nanos(data_start_ns);
-        let end_time = DateTime::<Utc>::from_timestamp_nanos(data_end_ns);
+        let start_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_start_ns)).expect("i64 nanoseconds are always in range");
+        let end_time = OffsetDateTime::from_unix_timestamp_nanos(i128::from(data_end_ns)).expect("i64 nanoseconds are always in range");
 
         // Compute overall checksum
         let mut hasher = Blake3Hasher::new();
@@ -436,7 +436,7 @@ impl TimeSeriesDb {
             channels: channel_data,
             compression: self.config.compression,
             checksum: checksum.clone(),
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
         };
 
         // Write to disk
@@ -637,7 +637,7 @@ impl TimeSeriesDb {
                     window_ms,
                     timestamps: agg_timestamps,
                     values: agg_values,
-                    created_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
                 };
 
                 // Save view to disk
@@ -748,8 +748,8 @@ impl TimeSeriesDb {
         subject_id: &str,
         session_id: &str,
         channel_ids: &[String],
-        start_time: DateTime<Utc>,
-        end_time: DateTime<Utc>,
+        start_time: OffsetDateTime,
+        end_time: OffsetDateTime,
         _use_aggregates: bool,
     ) -> Result<QueryResult> {
         // Resolve the chunks that overlap the query window. Scope the read
@@ -814,8 +814,8 @@ impl TimeSeriesDb {
                 let (ts, vals) = self.decompress_channel_data(&ch_data)?;
 
                 // Filter by time range
-                let start_ns = start_time.timestamp_nanos_opt().unwrap_or(0);
-                let end_ns = end_time.timestamp_nanos_opt().unwrap_or(i64::MAX);
+                let start_ns = i64::try_from(start_time.unix_timestamp_nanos()).unwrap_or(0);
+                let end_ns = i64::try_from(end_time.unix_timestamp_nanos()).unwrap_or(i64::MAX);
 
                 let filtered: Vec<_> = ts
                     .into_iter()
@@ -859,8 +859,8 @@ impl TimeSeriesDb {
         subject_id: &str,
         session_id: &str,
         channel_ids: &[String],
-        start_time: DateTime<Utc>,
-        end_time: DateTime<Utc>,
+        start_time: OffsetDateTime,
+        end_time: OffsetDateTime,
         window_ms: u64,
     ) -> Result<QueryResult> {
         // Similar to query but loads aggregate views instead of raw chunks
@@ -978,8 +978,8 @@ impl<'a> Drop for WriteSession<'a> {
 pub struct QueryResult {
     pub subject_id: String,
     pub session_id: String,
-    pub start_time: DateTime<Utc>,
-    pub end_time: DateTime<Utc>,
+    pub start_time: OffsetDateTime,
+    pub end_time: OffsetDateTime,
     pub channels: AHashMap<String, (Vec<i64>, Vec<f32>)>,
 }
 
@@ -988,8 +988,8 @@ impl QueryResult {
         Self {
             subject_id: String::new(),
             session_id: String::new(),
-            start_time: Utc::now(),
-            end_time: Utc::now(),
+            start_time: OffsetDateTime::now_utc(),
+            end_time: OffsetDateTime::now_utc(),
             channels: AHashMap::new(),
         }
     }
@@ -1110,7 +1110,7 @@ mod tests {
 
         // Anchor sample timestamps near "now" so they fall inside the
         // now-based query window (epoch-relative timestamps would never match).
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
         let timestamps: Vec<i64> = (0..1000).map(|i| base_ns + i * 1_000_000).collect(); // 1ms intervals
         let values1: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.1).sin() * 50.0).collect();
         let values2: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.05).cos() * 30.0).collect();
@@ -1123,8 +1123,8 @@ mod tests {
         session.commit().unwrap();
 
         // Query data
-        let start = Utc::now() - chrono::Duration::seconds(10);
-        let end = Utc::now() + chrono::Duration::seconds(10);
+        let start = OffsetDateTime::now_utc() - time::Duration::seconds(10);
+        let end = OffsetDateTime::now_utc() + time::Duration::seconds(10);
 
         let result = db
             .query(
@@ -1169,7 +1169,7 @@ mod tests {
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
         // Anchor sample timestamps near "now" so they fall inside the query window.
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
         let timestamps: Vec<i64> = (0..100).map(|i| base_ns + i * 1_000_000).collect();
         let values: Vec<f32> = (0..100).map(|i| i as f32).collect();
 
@@ -1177,8 +1177,8 @@ mod tests {
         sleep(Duration::from_millis(200)).await;
         session.commit().unwrap();
 
-        let start = Utc::now() - chrono::Duration::seconds(10);
-        let end = Utc::now() + chrono::Duration::seconds(10);
+        let start = OffsetDateTime::now_utc() - time::Duration::seconds(10);
+        let end = OffsetDateTime::now_utc() + time::Duration::seconds(10);
 
         let result = db
             .query("subject_001", "session_001", &["ch1".to_string()], start, end, false)
@@ -1217,7 +1217,7 @@ mod tests {
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
         // 2 seconds of data at 1000Hz, anchored near "now" for the query window.
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
         let timestamps: Vec<i64> = (0..2000).map(|i| base_ns + i * 1_000_000).collect();
         let values: Vec<f32> = (0..2000).map(|i| (i as f32 * 0.01).sin() * 50.0).collect();
 
@@ -1225,8 +1225,8 @@ mod tests {
         sleep(Duration::from_millis(200)).await;
         session.commit().unwrap();
 
-        let start = Utc::now() - chrono::Duration::seconds(10);
-        let end = Utc::now() + chrono::Duration::seconds(10);
+        let start = OffsetDateTime::now_utc() - time::Duration::seconds(10);
+        let end = OffsetDateTime::now_utc() + time::Duration::seconds(10);
 
         // Query with aggregation
         let result = db
@@ -1261,9 +1261,12 @@ mod tests {
 
         let session = db.start_write("subject_001".to_string(), "session_001".to_string()).unwrap();
 
-        let base_time = Utc::now();
+        let base_time = OffsetDateTime::now_utc();
         let timestamps: Vec<i64> = (0..1000)
-            .map(|i| (base_time + chrono::Duration::milliseconds(i)).timestamp_nanos_opt().unwrap())
+            .map(|i| {
+                i64::try_from((base_time + time::Duration::milliseconds(i)).unix_timestamp_nanos())
+                    .unwrap()
+            })
             .collect();
         let values: Vec<f32> = vec![1.0; 1000];
 
@@ -1272,8 +1275,8 @@ mod tests {
         session.commit().unwrap();
 
         // Query only middle 500ms
-        let start = base_time + chrono::Duration::milliseconds(250);
-        let end = base_time + chrono::Duration::milliseconds(750);
+        let start = base_time + time::Duration::milliseconds(250);
+        let end = base_time + time::Duration::milliseconds(750);
 
         let result = db
             .query("subject_001", "session_001", &["ch1".to_string()], start, end, false)
@@ -1359,7 +1362,7 @@ mod tests {
         // Anchor timestamps to the present so the query window (now ± 10s) overlaps
         // the data. Using epoch-relative ns (as the older tests did) puts the data
         // in 1970 and returns zero rows.
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
 
         let start = std::time::Instant::now();
         let mut expected_sum: f64 = 0.0;
@@ -1391,8 +1394,8 @@ mod tests {
         );
 
         // Round-trip correctness: query the full range and recompute the value sum.
-        let q_start = Utc::now() - chrono::Duration::seconds(10);
-        let q_end = Utc::now() + chrono::Duration::seconds(10);
+        let q_start = OffsetDateTime::now_utc() - time::Duration::seconds(10);
+        let q_end = OffsetDateTime::now_utc() + time::Duration::seconds(10);
         let result =
             db.query("subject_load", "session_load", &[], q_start, q_end, false).await.unwrap();
 
@@ -1430,7 +1433,7 @@ mod tests {
         })
         .unwrap();
 
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
         let session = db.start_write("subj".to_string(), "sess".to_string()).unwrap();
 
         // First burst, then wait past the 100ms chunk window to force a flush,
@@ -1447,8 +1450,8 @@ mod tests {
         }
         session.commit().unwrap();
 
-        let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
-        let end = DateTime::<Utc>::from_timestamp_nanos(t + 1_000_000);
+        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000)).expect("i64 nanoseconds are always in range");
+        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(t + 1_000_000)).expect("i64 nanoseconds are always in range");
         let result =
             db.query("subj", "sess", &["ch0".to_string()], start, end, true).await.unwrap();
         let (_, vals) = &result.channels["ch0"];
@@ -1472,13 +1475,13 @@ mod tests {
         })
         .unwrap();
 
-        let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+        let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
         let session = db.start_write("subj".to_string(), "sess".to_string()).unwrap();
         session.write("ch0", &[base_ns, base_ns + 1_000_000], &[1.0f32, 2.0f32]).unwrap();
         session.commit().unwrap();
 
-        let start = DateTime::<Utc>::from_timestamp_nanos(base_ns - 1_000_000);
-        let end = DateTime::<Utc>::from_timestamp_nanos(base_ns + 2_000_000);
+        let start = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns - 1_000_000)).expect("i64 nanoseconds are always in range");
+        let end = OffsetDateTime::from_unix_timestamp_nanos(i128::from(base_ns + 2_000_000)).expect("i64 nanoseconds are always in range");
         let result = db.query_aggregate("subj", "sess", &["ch0".to_string()], start, end, 0).await;
         assert!(result.is_err(), "zero window_ms must error, not panic");
     }

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use chrono::Utc;
+use time::OffsetDateTime;
 use tpt_cerebrum_audit::AuditConfig;
 use tpt_cerebrum_capability::{
     Action, CapabilityToken, CapabilityVerifier, DataClass, RootKeyPair,
@@ -70,7 +70,7 @@ async fn every_postgres_query_round_trips() {
     .expect("core");
 
     let run = Uuid::new_v4().simple().to_string();
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     let subject_id = format!("sub-{run}");
     let session_id = format!("ses-{run}");
     let cohort_id = format!("coh-{run}");

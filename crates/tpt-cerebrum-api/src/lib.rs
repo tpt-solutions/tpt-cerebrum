@@ -15,7 +15,7 @@ use crate::web::{
     Response, Router, State, StatusCode,
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -193,7 +193,7 @@ pub fn create_router(config: &ApiConfig, state: AppState) -> App<AppState> {
 async fn health_check() -> impl IntoResponse {
     Json(serde_json::json!({
         "status": "healthy",
-        "timestamp": Utc::now(),
+        "timestamp": OffsetDateTime::now_utc(),
         "version": env!("CARGO_PKG_VERSION")
     }))
 }
@@ -316,8 +316,8 @@ async fn create_subject(
         sex: payload.sex,
         date_of_birth: payload.date_of_birth,
         genotype: payload.genotype,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
     };
     let created = state.core.create_subject(&token, subject).await?;
     Ok(Json(created.into()))
@@ -366,7 +366,7 @@ async fn update_subject(
     if let Some(v) = payload.genotype {
         subject.genotype = Some(v);
     }
-    subject.updated_at = Utc::now();
+    subject.updated_at = OffsetDateTime::now_utc();
 
     // In practice, would update in database
     Ok(Json(subject.into()))
@@ -408,8 +408,8 @@ async fn create_session(
         start_time: payload.start_time,
         end_time: payload.end_time,
         description: payload.description,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
     };
     let created = state.core.create_session(&token, session).await?;
     Ok(Json(created.into()))
@@ -468,8 +468,8 @@ async fn create_cohort(
         id: Uuid::new_v4().to_string(),
         name: payload.name,
         description: payload.description,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
     };
     let created = state.core.create_cohort(&token, cohort).await?;
     Ok(Json(created.into()))
@@ -1034,7 +1034,7 @@ async fn register_data_class(
         description: payload.description,
         requires_irb: payload.requires_irb,
         retention_days: payload.retention_days,
-        created_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
     };
     let created = state.core.register_data_class(&token, class).await?;
     Ok(Json(created.into()))
@@ -1126,7 +1126,7 @@ async fn reconcile_federation(
     State(_state): State<AppState>,
     Json(payload): Json<FederationReconcileRequest>,
 ) -> Result<Json<ReconciliationReport>, ApiError> {
-    // Parse the two JSONL exports into event vectors, then run the sled-free
+    // Parse the two JSONL exports into event vectors, then run the pure
     // reconciliation (the same logic `FederatedAuditReconciler::reconcile` uses
     // against on-disk ledgers). Each line is an `AuditEvent` (the format
     // `AuditLedger` exports via `export_jsonl`).
@@ -1216,7 +1216,7 @@ struct VerifyTokenResponse {
     subject: String,
     resource_class: String,
     action: String,
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1232,7 +1232,7 @@ struct IssueTokenRequest {
 #[derive(Debug, Serialize)]
 struct IssueTokenResponse {
     token: String,
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1248,7 +1248,7 @@ struct CreateSubjectRequest {
     species: String,
     strain: Option<String>,
     sex: Option<String>,
-    date_of_birth: Option<DateTime<Utc>>,
+    date_of_birth: Option<OffsetDateTime>,
     genotype: Option<String>,
 }
 
@@ -1258,7 +1258,7 @@ struct UpdateSubjectRequest {
     species: Option<String>,
     strain: Option<String>,
     sex: Option<String>,
-    date_of_birth: Option<DateTime<Utc>>,
+    date_of_birth: Option<OffsetDateTime>,
     genotype: Option<String>,
 }
 
@@ -1272,8 +1272,8 @@ struct ListSessionsParams {
 struct CreateSessionRequest {
     subject_id: String,
     session_type: String,
-    start_time: DateTime<Utc>,
-    end_time: Option<DateTime<Utc>>,
+    start_time: OffsetDateTime,
+    end_time: Option<OffsetDateTime>,
     description: Option<String>,
 }
 
@@ -1281,8 +1281,8 @@ struct CreateSessionRequest {
 #[allow(dead_code)] // fields are deserialized from requests; handlers do not read them yet
 struct UpdateSessionRequest {
     session_type: Option<String>,
-    start_time: Option<DateTime<Utc>>,
-    end_time: Option<DateTime<Utc>>,
+    start_time: Option<OffsetDateTime>,
+    end_time: Option<OffsetDateTime>,
     description: Option<String>,
 }
 
@@ -1485,8 +1485,8 @@ struct QueryTimeSeriesRequest {
     subject_id: String,
     session_id: String,
     channel_ids: Vec<String>,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1494,8 +1494,8 @@ struct QueryTimeSeriesAggregateRequest {
     subject_id: String,
     session_id: String,
     channel_ids: Vec<String>,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     window_ms: u64,
 }
 
@@ -1515,8 +1515,8 @@ struct QueryAuditRequest {
     action: Option<String>,
     subject_id: Option<String>,
     cohort_id: Option<String>,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     limit: usize,
 }
 
@@ -1524,8 +1524,8 @@ struct QueryAuditRequest {
 struct GenerateComplianceReportRequest {
     subject_id: Option<String>,
     cohort_id: Option<String>,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1580,10 +1580,10 @@ struct SubjectResponse {
     species: String,
     strain: Option<String>,
     sex: Option<String>,
-    date_of_birth: Option<DateTime<Utc>>,
+    date_of_birth: Option<OffsetDateTime>,
     genotype: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl From<tpt_cerebrum_core::Subject> for SubjectResponse {
@@ -1607,11 +1607,11 @@ struct SessionResponse {
     id: String,
     subject_id: String,
     session_type: String,
-    start_time: DateTime<Utc>,
-    end_time: Option<DateTime<Utc>>,
+    start_time: OffsetDateTime,
+    end_time: Option<OffsetDateTime>,
     description: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl Default for SessionResponse {
@@ -1620,11 +1620,11 @@ impl Default for SessionResponse {
             id: String::new(),
             subject_id: String::new(),
             session_type: String::new(),
-            start_time: Utc::now(),
+            start_time: OffsetDateTime::now_utc(),
             end_time: None,
             description: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         }
     }
 }
@@ -1649,8 +1649,8 @@ struct CohortResponse {
     id: String,
     name: String,
     description: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl Default for CohortResponse {
@@ -1659,8 +1659,8 @@ impl Default for CohortResponse {
             id: String::new(),
             name: String::new(),
             description: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         }
     }
 }
@@ -1681,7 +1681,7 @@ impl From<tpt_cerebrum_core::Cohort> for CohortResponse {
 struct CohortMembershipResponse {
     cohort_id: String,
     subject_id: String,
-    added_at: DateTime<Utc>,
+    added_at: OffsetDateTime,
     added_by: String,
 }
 
@@ -1703,7 +1703,7 @@ struct GraphMetricsResponse {
     small_worldness: f32,
     modularity: f32,
     rich_club_coefficient: f32,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<StoreGraphMetrics> for GraphMetricsResponse {
@@ -1737,8 +1737,8 @@ struct ConnectomeNodeResponse {
     node_type: NodeType,
     label: String,
     attributes: NodeAttributesResponse,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl From<ConnectomeNode> for ConnectomeNodeResponse {
@@ -1787,8 +1787,8 @@ struct ConnectomeEdgeResponse {
     target: String,
     edge_type: EdgeType,
     attributes: EdgeAttributesResponse,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
+    updated_at: OffsetDateTime,
 }
 
 impl From<ConnectomeEdge> for ConnectomeEdgeResponse {
@@ -1855,7 +1855,7 @@ struct TractographyResultResponse {
     mean_length_mm: f32,
     bundles: Vec<BundleInfoResponse>,
     tractogram_path: String,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<TractographyResult> for TractographyResultResponse {
@@ -1906,7 +1906,7 @@ struct FunctionalConnectivityResultResponse {
     node_labels: Vec<String>,
     method: String,
     dynamic_fc: Option<DynamicFunctionalConnectivityResponse>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<FunctionalConnectivityResult> for FunctionalConnectivityResultResponse {
@@ -1951,7 +1951,7 @@ struct SpikeSortingResultResponse {
     units: Vec<UnitInfoResponse>,
     total_spikes: usize,
     sorting_quality: std::collections::HashMap<String, f32>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<SpikeSortingResult> for SpikeSortingResultResponse {
@@ -2001,7 +2001,7 @@ struct LfpAnalysisResultResponse {
     band_power: std::collections::HashMap<String, f32>,
     coherence: Option<CoherenceResultResponse>,
     pac: Option<PhaseAmplitudeCouplingResponse>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<LfpAnalysisResult> for LfpAnalysisResultResponse {
@@ -2074,7 +2074,7 @@ struct ErpResultResponse {
     sem: Vec<f32>,
     n_trials: usize,
     peak_latencies: std::collections::HashMap<String, f32>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<ErpResult> for ErpResultResponse {
@@ -2101,7 +2101,7 @@ struct ScRnaSeqDataResponse {
     n_genes: usize,
     gene_names: Vec<String>,
     cell_barcodes: Vec<String>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<ScRnaSeqData> for ScRnaSeqDataResponse {
@@ -2131,7 +2131,7 @@ struct SpatialTranscriptomicsDataResponse {
     spot_barcodes: Vec<String>,
     tissue_image_path: Option<String>,
     scale_factors: std::collections::HashMap<String, f32>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<SpatialTranscriptomicsData> for SpatialTranscriptomicsDataResponse {
@@ -2157,7 +2157,7 @@ struct CellAnnotationResultResponse {
     dataset_id: String,
     cell_annotations: Vec<CellAnnotationResponse>,
     marker_genes: std::collections::HashMap<String, Vec<String>>,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
 }
 
 impl From<CellAnnotationResult> for CellAnnotationResultResponse {
@@ -2219,7 +2219,7 @@ struct VolumetricMetadataResponse {
     affine: [[f32; 4]; 4],
     checksum: String,
     size_bytes: u64,
-    stored_at: DateTime<Utc>,
+    stored_at: OffsetDateTime,
     custom: std::collections::HashMap<String, String>,
 }
 
@@ -2283,8 +2283,8 @@ impl From<ChannelMetadata> for ChannelMetadataResponse {
 struct QueryResultResponse {
     subject_id: String,
     session_id: String,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     channels: std::collections::HashMap<String, ChannelDataResponse>,
 }
 
@@ -2316,7 +2316,7 @@ struct DataClassRegistryResponse {
     description: String,
     requires_irb: bool,
     retention_days: Option<i32>,
-    created_at: DateTime<Utc>,
+    created_at: OffsetDateTime,
 }
 
 impl From<tpt_cerebrum_core::DataClassRegistry> for DataClassRegistryResponse {
@@ -2341,7 +2341,7 @@ struct AuditEventResponse {
     cohort_id: Option<String>,
     query_fingerprint: Option<String>,
     outcome: String,
-    timestamp: DateTime<Utc>,
+    timestamp: OffsetDateTime,
 }
 
 #[derive(Debug, Serialize)]
@@ -2353,10 +2353,10 @@ struct AuditIntegrityResponse {
 struct ComplianceReportResponse {
     subject_id: Option<String>,
     cohort_id: Option<String>,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    start_time: OffsetDateTime,
+    end_time: OffsetDateTime,
     events: Vec<AuditEventResponse>,
-    generated_at: DateTime<Utc>,
+    generated_at: OffsetDateTime,
 }
 
 impl From<tpt_cerebrum_audit::ComplianceReport> for ComplianceReportResponse {
@@ -2367,7 +2367,7 @@ impl From<tpt_cerebrum_audit::ComplianceReport> for ComplianceReportResponse {
             start_time: r.start,
             end_time: r.end,
             events: r.events.into_iter().map(Into::into).collect(),
-            generated_at: Utc::now(),
+            generated_at: OffsetDateTime::now_utc(),
         }
     }
 }
@@ -2383,7 +2383,7 @@ impl From<tpt_cerebrum_audit::AuditEvent> for AuditEventResponse {
             cohort_id: e.cohort_scope,
             query_fingerprint: e.query_fingerprint,
             outcome: e.outcome,
-            timestamp: chrono::DateTime::from_timestamp_nanos(e.timestamp_ns),
+            timestamp: OffsetDateTime::from_unix_timestamp_nanos(i128::from(e.timestamp_ns)).expect("i64 nanoseconds are always in range"),
         }
     }
 }
@@ -2436,7 +2436,7 @@ impl IntoResponse for ApiError {
 
         let body = Json(serde_json::json!({
             "error": message,
-            "timestamp": Utc::now(),
+            "timestamp": OffsetDateTime::now_utc(),
         }));
 
         (status, body).into_response()

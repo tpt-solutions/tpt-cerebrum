@@ -19,7 +19,7 @@ tracing = { workspace = true }
 zeroize = { workspace = true }
 blake3 = { workspace = true }
 ed25519-dalek = { workspace = true }
-bincode = { workspace = true }
+postcard = { workspace = true }
 rand = { workspace = true }
 tpt-cerebrum-audit = { path = "../tpt-cerebrum-audit" }
 

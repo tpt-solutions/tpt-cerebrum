@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod deface;
+mod dicom_reader;
 
 /// Build a diagonal 4x4 matrix from its diagonal entries.
 fn diag4(d: [f32; 4]) -> Matrix4<f32> {
@@ -44,7 +45,7 @@ mod affine_serde {
 }
 
 use anyhow::{Context, Result};
-use dicom::object::DicomAttribute;
+use dicom_reader::DicomTags;
 use nifti::NiftiObject;
 use serde::{Deserialize, Serialize};
 use tpt_math_linalg_fixed::Matrix4;
@@ -238,7 +239,7 @@ pub fn parse(path: &Path) -> Result<VolumeMetadata> {
 
 /// Parse a NIfTI-1 volume (`.nii`, `.nii.gz`, `.hdr`/`.img`).
 pub fn parse_nifti(path: &Path) -> Result<VolumeMetadata> {
-    let obj = nifti::InMemNiftiObject::from_file(path)
+    let obj = nifti::ReaderOptions::new().read_file(path)
         .map_err(|e| DicomError::NiftiRead(e.to_string()))?;
     let header = obj.header();
 
@@ -352,7 +353,7 @@ fn affine_from_qform(header: &nifti::NiftiHeader) -> Matrix4<f32> {
 /// series assembler can build the volume. We read a curated, widely-present
 /// tag set and degrade gracefully when optional tags are absent.
 pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
-    let obj = dicom::object::open_file(path).map_err(|e| DicomError::DicomRead(e.to_string()))?;
+    let obj = DicomTags::open(path).map_err(DicomError::DicomRead)?;
 
     let rows = tag_usize(&obj, "Rows").unwrap_or(0);
     let cols = tag_usize(&obj, "Columns").unwrap_or(0);
@@ -410,7 +411,7 @@ pub fn parse_dicom(path: &Path) -> Result<VolumeMetadata> {
 /// Build an affine from DICOM `ImagePositionPatient` (IPP, the origin) and
 /// `ImageOrientationPatient` (IOP, the direction cosines).
 fn affine_from_dicom(
-    obj: &impl dicom::object::DicomObject,
+    obj: &DicomTags,
     voxel_sizes_mm: [f32; 3],
 ) -> Option<Matrix4<f32>> {
     let ipp = tag_vec3_f32(obj, "ImagePositionPatient")?;
@@ -523,28 +524,20 @@ fn move_to_quarantine(src: &Path, quarantine_dir: &Path, reason_tag: &str) -> Re
 // Small DICOM tag helpers (defensive: missing/garbage tags degrade to None)
 // ---------------------------------------------------------------------------
 
-fn tag_str(obj: &impl dicom::object::DicomObject, name: &str) -> Option<String> {
-    obj.attr_by_name_opt(name)
-        .ok()
-        .flatten()
-        .and_then(|v| v.to_str().ok().map(|s| s.trim().to_string()))
+fn tag_str(obj: &DicomTags, name: &str) -> Option<String> {
+    obj.text(name)
 }
 
-fn tag_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<f32> {
-    obj.attr_by_name_opt(name)
-        .ok()
-        .flatten()
-        .and_then(|v| v.to_str().ok().map(|s| s.trim().to_string()))
-        .and_then(|s| s.trim().parse::<f32>().ok())
+fn tag_f32(obj: &DicomTags, name: &str) -> Option<f32> {
+    obj.text(name).and_then(|s| s.trim().parse::<f32>().ok())
 }
 
-fn tag_usize(obj: &impl dicom::object::DicomObject, name: &str) -> Option<usize> {
+fn tag_usize(obj: &DicomTags, name: &str) -> Option<usize> {
     tag_f32(obj, name).map(|v| v as usize)
 }
 
-fn tag_vec3_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f32; 3]> {
-    let v = obj.attr_by_name_opt(name).ok().flatten()?;
-    let s = v.to_str().ok()?;
+fn tag_vec3_f32(obj: &DicomTags, name: &str) -> Option<[f32; 3]> {
+    let s = obj.text(name)?;
     let parts: Vec<f32> = s
         .split(|c: char| c.is_whitespace() || c == '\\')
         .filter_map(|p: &str| p.parse::<f32>().ok())
@@ -556,9 +549,8 @@ fn tag_vec3_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f3
     }
 }
 
-fn tag_vec6_f32(obj: &impl dicom::object::DicomObject, name: &str) -> Option<[f32; 6]> {
-    let v = obj.attr_by_name_opt(name).ok().flatten()?;
-    let s = v.to_str().ok()?;
+fn tag_vec6_f32(obj: &DicomTags, name: &str) -> Option<[f32; 6]> {
+    let s = obj.text(name)?;
     let parts: Vec<f32> = s
         .split(|c: char| c.is_whitespace() || c == '\\')
         .filter_map(|p: &str| p.parse::<f32>().ok())

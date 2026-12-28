@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -69,7 +69,7 @@ pub struct ScRnaSeqData {
     pub expression_matrix: Array2<f32>, // [cells x genes]
     pub cell_metadata: HashMap<String, Vec<String>>, // e.g., cluster, cell_type, batch
     pub gene_metadata: HashMap<String, Vec<String>>, // e.g., gene_symbol, ensembl_id
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Spatial transcriptomics data
@@ -87,7 +87,7 @@ pub struct SpatialTranscriptomicsData {
     pub expression_matrix: Array2<f32>, // [spots x genes]
     pub tissue_image_path: Option<String>,
     pub scale_factors: HashMap<String, f32>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +121,7 @@ pub struct CellAnnotationResult {
     pub dataset_id: String,
     pub cell_annotations: Vec<CellAnnotation>,
     pub marker_genes: HashMap<String, Vec<String>>, // cell_type -> gene symbols
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,7 +245,7 @@ impl CytosModule {
             expression_matrix: data.expression_matrix,
             cell_metadata: data.cell_metadata,
             gene_metadata: data.gene_metadata,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -314,7 +314,7 @@ impl CytosModule {
             expression_matrix: expression,
             cell_metadata,
             gene_metadata,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -360,7 +360,7 @@ impl CytosModule {
             expression_matrix: data.expression_matrix,
             tissue_image_path: data.tissue_image_path,
             scale_factors: data.scale_factors,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -482,7 +482,7 @@ impl CytosModule {
                 None
             },
             scale_factors,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -511,8 +511,8 @@ impl CytosModule {
                     gene_symbol: Some(gene.clone()),
                     ..Default::default()
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             };
             let _ = store.add_node(node); // Ignore duplicates
         }
@@ -545,8 +545,8 @@ impl CytosModule {
                 node_type: NodeType::Cell,
                 label: format!("Cell {}", barcode),
                 attributes: attrs,
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             };
             let _ = store.add_node(node);
         }
@@ -576,8 +576,8 @@ impl CytosModule {
                     cell_type: Some("spatial_spot".to_string()),
                     ..Default::default()
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             };
             let _ = store.add_node(node);
         }
@@ -624,7 +624,7 @@ impl CytosModule {
                 dataset_id: dataset_id.to_string(),
                 cell_annotations: vec![],
                 marker_genes: HashMap::new(),
-                computed_at: Utc::now(),
+                computed_at: OffsetDateTime::now_utc(),
             }
         };
         Ok(result)
@@ -665,7 +665,7 @@ impl CytosModule {
             dataset_id: dataset_id.to_string(),
             cell_annotations: annotations,
             marker_genes: out.marker_genes,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -866,7 +866,7 @@ pub mod interchange {
                 expression_matrix: matrix,
                 cell_metadata: self.cell_metadata,
                 gene_metadata: self.gene_metadata,
-                computed_at: Utc::now(),
+                computed_at: OffsetDateTime::now_utc(),
             }
         }
     }
@@ -970,7 +970,7 @@ pub mod interchange {
                 expression_matrix: expression,
                 tissue_image_path: None,
                 scale_factors: self.scale_factors,
-                computed_at: Utc::now(),
+                computed_at: OffsetDateTime::now_utc(),
             })
         }
     }
@@ -1232,8 +1232,8 @@ mod tests {
                     coordinates_mni: Some([-24.0, -18.0, -18.0]),
                     ..Default::default()
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             })
             .unwrap();
         store.add_neuron_node("n_near", [-23.0, -17.0, -17.0], Some("glutamate"), None).unwrap();

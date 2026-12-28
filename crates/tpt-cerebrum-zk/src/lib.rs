@@ -16,13 +16,13 @@ use anyhow::Result;
 use ark_bn254::{Bn254, Fr};
 use ark_groth16::{prepare_verifying_key, Groth16, Proof, ProvingKey, VerifyingKey};
 use ark_r1cs_std::{alloc::AllocVar, eq::EqGadget, fields::fp::FpVar, prelude::*};
-use ark_relations::r1cs::{
+use ark_relations::gr1cs::{
     ConstraintSynthesizer, ConstraintSystem, ConstraintSystemRef, SynthesisError,
 };
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize, Compress, Validate};
 use ark_snark::SNARK;
 use blake3::Hasher as Blake3Hasher;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -85,7 +85,7 @@ pub struct ZkProof {
     pub proof: Vec<u8>,         // Serialized Groth16 proof
     pub public_inputs: Vec<u8>, // Serialized public inputs
     pub verifying_key_hash: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
     pub metadata: HashMap<String, String>,
 }
 
@@ -291,7 +291,7 @@ impl ZkSystem {
             proof: proof_bytes,
             public_inputs: public_inputs_bytes,
             verifying_key_hash: key_pair.verifying_key_hash.clone(),
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             metadata: HashMap::new(),
         };
 

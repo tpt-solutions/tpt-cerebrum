@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use ahash::AHashMap;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -224,7 +224,7 @@ pub struct SpikeSortingResult {
     pub units: Vec<UnitInfo>,
     pub total_spikes: usize,
     pub sorting_quality: HashMap<String, f32>, // isolation distance, L-ratio, etc.
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Single unit information
@@ -248,7 +248,7 @@ pub struct LfpAnalysisResult {
     pub band_power: HashMap<String, f32>,
     pub coherence: Option<CoherenceResult>,
     pub pac: Option<PhaseAmplitudeCoupling>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Power spectral density
@@ -285,7 +285,7 @@ pub struct ErpResult {
     pub sem: Vec<f32>,       // Standard error of mean
     pub n_trials: usize,
     pub peak_latencies: HashMap<String, f32>, // e.g., "P300" -> 300ms
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// The chronos module for electrophysiology
@@ -453,8 +453,8 @@ impl ChronosModule {
 
         // Query raw data from TSDB
         let tsdb = self.require_core()?.tsdb();
-        let start = Utc::now() - chrono::Duration::hours(1);
-        let end = Utc::now() + chrono::Duration::hours(1);
+        let start = OffsetDateTime::now_utc() - time::Duration::hours(1);
+        let end = OffsetDateTime::now_utc() + time::Duration::hours(1);
 
         let result = tsdb
             .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
@@ -478,7 +478,7 @@ impl ChronosModule {
             units,
             total_spikes,
             sorting_quality,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         };
 
         Ok(result)
@@ -680,8 +680,8 @@ impl ChronosModule {
             .await?;
 
         let tsdb = self.require_core()?.tsdb();
-        let start = Utc::now() - chrono::Duration::hours(1);
-        let end = Utc::now() + chrono::Duration::hours(1);
+        let start = OffsetDateTime::now_utc() - time::Duration::hours(1);
+        let end = OffsetDateTime::now_utc() + time::Duration::hours(1);
 
         let result = tsdb
             .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
@@ -747,7 +747,7 @@ impl ChronosModule {
             band_power,
             coherence,
             pac,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 }
@@ -983,8 +983,8 @@ impl ChronosModule {
             .await?;
 
         let tsdb = self.require_core()?.tsdb();
-        let start = Utc::now() - chrono::Duration::hours(1);
-        let end = Utc::now() + chrono::Duration::hours(1);
+        let start = OffsetDateTime::now_utc() - time::Duration::hours(1);
+        let end = OffsetDateTime::now_utc() + time::Duration::hours(1);
 
         let result = tsdb
             .query(subject_id, session_id, &[channel_id.to_string()], start, end, false)
@@ -1011,7 +1011,7 @@ impl ChronosModule {
             sem: erp.sem,
             n_trials: erp.n_trials,
             peak_latencies: erp.peak_latencies,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -1159,8 +1159,8 @@ impl ChronosModule {
             .await?;
 
         let tsdb = self.require_core()?.tsdb();
-        let start = Utc::now() - chrono::Duration::hours(1);
-        let end = Utc::now() + chrono::Duration::hours(1);
+        let start = OffsetDateTime::now_utc() - time::Duration::hours(1);
+        let end = OffsetDateTime::now_utc() + time::Duration::hours(1);
         let channels = if phase_channel == amp_channel {
             vec![phase_channel.to_string()]
         } else {
@@ -1236,8 +1236,8 @@ impl ChronosModule {
         }
 
         let tsdb = self.require_core()?.tsdb();
-        let start = Utc::now() - chrono::Duration::hours(1);
-        let end = Utc::now() + chrono::Duration::hours(1);
+        let start = OffsetDateTime::now_utc() - time::Duration::hours(1);
+        let end = OffsetDateTime::now_utc() + time::Duration::hours(1);
         let result = tsdb.query(subject_id, session_id, channel_ids, start, end, false).await?;
 
         let fs = self.lfp_config.sample_rate;

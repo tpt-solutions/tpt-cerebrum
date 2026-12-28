@@ -177,8 +177,8 @@ mod tests {
                 node_type: NodeType::Region,
                 label: id.to_string(),
                 attributes: NodeAttributes::default(),
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: time::OffsetDateTime::now_utc(),
+                updated_at: time::OffsetDateTime::now_utc(),
             })
             .unwrap();
     }
@@ -190,8 +190,8 @@ mod tests {
                 node_type: NodeType::Cell,
                 label: id.to_string(),
                 attributes: NodeAttributes::default(),
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: time::OffsetDateTime::now_utc(),
+                updated_at: time::OffsetDateTime::now_utc(),
             })
             .unwrap();
     }
@@ -203,8 +203,8 @@ mod tests {
                 target: t.to_string(),
                 edge_type: EdgeType::StructuralTract,
                 attributes: EdgeAttributes { weight: w, ..Default::default() },
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: time::OffsetDateTime::now_utc(),
+                updated_at: time::OffsetDateTime::now_utc(),
             })
             .unwrap();
     }
@@ -231,8 +231,8 @@ mod tests {
                 target: "c0".to_string(),
                 edge_type: EdgeType::Synapse,
                 attributes: EdgeAttributes { weight: 1.0, ..Default::default() },
-                created_at: chrono::Utc::now(),
-                updated_at: chrono::Utc::now(),
+                created_at: time::OffsetDateTime::now_utc(),
+                updated_at: time::OffsetDateTime::now_utc(),
             })
             .unwrap();
 

@@ -2,7 +2,7 @@
 //!
 //! Run with `cargo test -p tpt-cerebrum-e2e`.
 
-use chrono::{Duration, Utc};
+use time::{Duration, OffsetDateTime};
 use tempfile::tempdir;
 use tpt_cerebrum_connectome_store::{ConnectomeBuilder, EdgeType};
 use tpt_cerebrum_dicom::{parse_nifti, validate, ImageFormat, VolumeDataType};
@@ -98,14 +98,14 @@ async fn e2e_ephys_stream_to_tsdb() {
     let subject = "sub-e2e-001".to_string();
     let session = "ses-01".to_string();
     let session_handle = db.start_write(subject.clone(), session.clone()).unwrap();
-    let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+    let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
     let timestamps: Vec<i64> = (0..200).map(|i| base_ns + i as i64 * 1_000_000).collect();
     session_handle.write("ch_0", &timestamps, &filtered).unwrap();
     session_handle.commit().unwrap();
 
     // 3. Queryability: the stored series must round-trip exactly through the engine.
-    let start = Utc::now() - Duration::seconds(60);
-    let end = Utc::now() + Duration::seconds(60);
+    let start = OffsetDateTime::now_utc() - Duration::seconds(60);
+    let end = OffsetDateTime::now_utc() + Duration::seconds(60);
     let result = db
         .query(&subject, &session, &["ch_0".to_string()], start, end, false)
         .await

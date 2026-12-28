@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use ndarray::{Array1, Array2};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -56,7 +56,7 @@ pub struct BehavioralData {
     pub data: Array2<f32>,    // [time x features]
     pub feature_names: Vec<String>,
     pub metadata: HashMap<String, String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +79,7 @@ pub struct PsychometricResult {
     pub reaction_times: Option<Vec<f32>>,
     pub accuracy: Option<f32>,
     pub drift_diffusion_params: Option<DriftDiffusionParams>,
-    pub administered_at: DateTime<Utc>,
+    pub administered_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +113,7 @@ pub struct DecodingResult {
     pub ground_truth: Option<Vec<f32>>,
     pub accuracy: Option<f32>,
     pub model_type: DecoderType,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,8 +262,8 @@ impl PraxisModule {
         session_id: &str,
         neural_channel_ids: &[String],
         behavioral_channel_id: &str,
-        start_time: DateTime<Utc>,
-        end_time: DateTime<Utc>,
+        start_time: OffsetDateTime,
+        end_time: OffsetDateTime,
     ) -> Result<DecodingResult> {
         self.core
             .verify_and_audit(
@@ -345,7 +345,7 @@ impl PraxisModule {
             ground_truth: Some(y.iter().map(|v| *v as f32).collect()),
             accuracy: Some(r2 as f32),
             model_type: DecoderType::LinearRegression,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 

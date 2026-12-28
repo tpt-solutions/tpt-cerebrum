@@ -13,7 +13,7 @@
 //! Postgres) so they run in CI without external services.
 
 #[cfg(test)]
-use chrono::Utc;
+use time::OffsetDateTime;
 #[cfg(test)]
 use tempfile::tempdir;
 #[cfg(test)]
@@ -93,7 +93,7 @@ async fn test_full_stack_load_target_scale() {
     }
 
     let session = tsdb.start_write("subject_fs".to_string(), "session_fs".to_string()).unwrap();
-    let base_ns = Utc::now().timestamp_nanos_opt().unwrap();
+    let base_ns = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos()).unwrap();
     let start = std::time::Instant::now();
     for c in 0..CHANNELS {
         let timestamps: Vec<i64> = (0..RATE).map(|s| base_ns + s * 1_000_000_000 / RATE).collect();
@@ -115,8 +115,8 @@ async fn test_full_stack_load_target_scale() {
         samples_per_sec
     );
 
-    let q_start = Utc::now() - chrono::Duration::seconds(10);
-    let q_end = Utc::now() + chrono::Duration::seconds(10);
+    let q_start = OffsetDateTime::now_utc() - time::Duration::seconds(10);
+    let q_end = OffsetDateTime::now_utc() + time::Duration::seconds(10);
     let result = tsdb.query("subject_fs", "session_fs", &[], q_start, q_end, false).await.unwrap();
     assert_eq!(result.total_samples(), total_samples, "all ephys samples must round-trip");
 }

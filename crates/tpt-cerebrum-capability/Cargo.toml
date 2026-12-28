@@ -23,7 +23,7 @@ clap = { workspace = true, features = ["derive"] }
 figment = { workspace = true }
 
 # Additional
-chrono = { version = "0.4", features = ["serde"] }
+time = { workspace = true }
 uuid = { version = "1.6", features = ["serde", "v4", "fast-rng"] }
 base64 = { version = "0.21", features = ["std"] }
 parking_lot = { workspace = true }

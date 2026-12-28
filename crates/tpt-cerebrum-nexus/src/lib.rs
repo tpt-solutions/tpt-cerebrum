@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::process::Command;
@@ -142,7 +142,7 @@ pub struct TractographyResult {
     pub connectome_csv_path: String,
     /// Names of the MRtrix3 steps that were orchestrated, in execution order.
     pub pipeline_steps: Vec<String>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// White matter bundle information
@@ -166,7 +166,7 @@ pub struct FunctionalConnectivityResult {
     pub node_labels: Vec<String>,
     pub method: FcMethod,
     pub dynamic_fc: Option<DynamicFunctionalConnectivity>,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
 }
 
 /// Dynamic functional connectivity (sliding window)
@@ -972,7 +972,7 @@ impl NexusModule {
             tractogram_path: plan.tractogram.to_string_lossy().to_string(),
             connectome_csv_path: plan.connectome_csv.to_string_lossy().to_string(),
             pipeline_steps: plan.steps.iter().map(|s| s.name.to_string()).collect(),
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         };
 
         // Store structural connectivity in the connectome store.
@@ -1038,8 +1038,8 @@ impl NexusModule {
                     target: node_ids[j].clone(),
                     edge_type: EdgeType::StructuralTract,
                     attributes,
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })?;
                 edges_written += 1;
             }
@@ -1195,7 +1195,7 @@ impl NexusModule {
             node_labels: region_labels.to_vec(),
             method: self.fc_config.method,
             dynamic_fc,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         };
 
         // Store functional connectivity in connectome store
@@ -1237,8 +1237,8 @@ impl NexusModule {
                                 p_value: p_value.map(|p| p as f32),
                                 ..Default::default()
                             },
-                            created_at: Utc::now(),
-                            updated_at: Utc::now(),
+                            created_at: OffsetDateTime::now_utc(),
+                            updated_at: OffsetDateTime::now_utc(),
                         };
                         store.add_edge(edge)?;
                     }

@@ -15,7 +15,7 @@
 //! paths, query-string APIs, multipart upload, and retries.
 
 use bytes::Bytes;
-use chrono::Utc;
+use time::OffsetDateTime;
 use hmac::{Hmac, Mac};
 use http::{Method, Request, Uri};
 use http_body_util::{BodyExt, Full};
@@ -125,9 +125,13 @@ impl S3Client {
     async fn send(&self, method: Method, raw_path: &str, body: Bytes) -> Result<Bytes, S3Error> {
         let path = uri_encode_path(raw_path);
         let payload_hash = hex::encode(Sha256::digest(&body));
-        let now = Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let date = now.format("%Y%m%d").to_string();
+        let now = OffsetDateTime::now_utc();
+        let amz_date = now
+            .format(&time::macros::format_description!("[year][month][day]T[hour][minute][second]Z"))
+            .expect("fixed format description");
+        let date = now
+            .format(&time::macros::format_description!("[year][month][day]"))
+            .expect("fixed format description");
 
         let signed_headers = "host;x-amz-content-sha256;x-amz-date";
         let canonical_headers = format!(

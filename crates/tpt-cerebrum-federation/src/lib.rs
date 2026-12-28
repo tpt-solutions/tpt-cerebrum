@@ -6,7 +6,7 @@
 //! event (`event_id`/`row_hash`) must appear in the central ledger, and the central
 //! ledger must still pass [`AuditLedger::verify_integrity`].
 //!
-//! The `reconcile_events` sled-free variant operates on plain `&[AuditEvent]` vectors
+//! The `reconcile_events` variant operates on plain `&[AuditEvent]` vectors
 //! so the same logic is unit-testable without any on-disk ledger.
 
 pub mod weight;
@@ -43,8 +43,8 @@ impl FederatedAuditReconciler {
     /// Reconcile two on-disk audit ledgers. The central ledger must additionally pass
     /// [`AuditLedger::verify_integrity`]; if it does not, `consistent` is forced false.
     pub fn reconcile(local: &AuditLedger, central: &AuditLedger) -> Result<ReconciliationReport> {
-        let local_events = local.range(1, local.count() as u64 + 1).unwrap_or_default();
-        let central_events = central.range(1, central.count() as u64 + 1).unwrap_or_default();
+        let local_events = local.range(1, local.count()? as u64 + 1)?;
+        let central_events = central.range(1, central.count()? as u64 + 1)?;
 
         let mut report = Self::reconcile_events(&local_events, &central_events);
 

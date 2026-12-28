@@ -13,7 +13,7 @@ use std::hash::Hash;
 
 use ahash::AHashMap;
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use indexmap::IndexMap;
 use parking_lot::RwLock;
 use petgraph::graph::UnGraph;
@@ -155,8 +155,8 @@ pub struct ConnectomeNode {
     pub node_type: NodeType,
     pub label: String, // Human-readable label
     pub attributes: NodeAttributes,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 /// An edge in the connectome graph
@@ -166,8 +166,8 @@ pub struct ConnectomeEdge {
     pub target: String,
     pub edge_type: EdgeType,
     pub attributes: EdgeAttributes,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 /// Internal node index mapping
@@ -237,7 +237,7 @@ pub struct SimulationScope {
     pub node_ids: Vec<String>,
     /// Connectome edge ids the run exercised, encoded as `"{source}|{target}|{edge_type}"`.
     pub edge_ids: Vec<String>,
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: OffsetDateTime,
 }
 
 /// Adjacency index for fast neighbor lookups
@@ -294,7 +294,7 @@ impl ConnectomeStore {
     /// Update a node
     pub fn update_node(&self, id: &str, mut node: ConnectomeNode) -> Result<()> {
         let mut nodes = self.nodes.write();
-        node.updated_at = Utc::now();
+        node.updated_at = OffsetDateTime::now_utc();
         nodes.insert(id.to_string(), node);
         Ok(())
     }
@@ -377,8 +377,8 @@ impl ConnectomeStore {
                 cell_type: cell_subtype.map(|s| s.to_string()),
                 ..Default::default()
             },
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
         self.add_node(node)
     }
@@ -394,8 +394,8 @@ impl ConnectomeStore {
                 cell_type: Some(glial_class.to_string()),
                 ..Default::default()
             },
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
         self.add_node(node)
     }
@@ -424,8 +424,8 @@ impl ConnectomeStore {
                 plasticity_state,
                 ..Default::default()
             },
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
         self.add_edge(edge)
     }
@@ -689,7 +689,7 @@ impl ConnectomeStore {
             small_worldness,
             modularity,
             rich_club_coefficient: rich_club,
-            computed_at: Utc::now(),
+            computed_at: OffsetDateTime::now_utc(),
         })
     }
 
@@ -1039,7 +1039,7 @@ impl ConnectomeStore {
                     run_id: run_id.to_string(),
                     node_ids: Vec::new(),
                     edge_ids: Vec::new(),
-                    recorded_at: Utc::now(),
+                    recorded_at: OffsetDateTime::now_utc(),
                 },
             );
             return Ok(());
@@ -1068,7 +1068,7 @@ impl ConnectomeStore {
                 run_id: run_id.to_string(),
                 node_ids: node_ids.to_vec(),
                 edge_ids,
-                recorded_at: Utc::now(),
+                recorded_at: OffsetDateTime::now_utc(),
             },
         );
         Ok(())
@@ -1163,14 +1163,28 @@ pub struct Subgraph {
 }
 
 /// Graph theory metrics
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphMetrics {
     pub node_count: usize,
     pub edge_count: usize,
     pub small_worldness: f32,
     pub modularity: f32,
     pub rich_club_coefficient: f32,
-    pub computed_at: DateTime<Utc>,
+    pub computed_at: OffsetDateTime,
+}
+
+impl Default for GraphMetrics {
+    fn default() -> Self {
+        // Matches the previous chrono default (Unix epoch).
+        Self {
+            node_count: 0,
+            edge_count: 0,
+            small_worldness: 0.0,
+            modularity: 0.0,
+            rich_club_coefficient: 0.0,
+            computed_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
 }
 
 /// Builder for creating standard atlas-based connectomes
@@ -1274,8 +1288,8 @@ impl ConnectomeBuilder {
                     neurotransmitter: None,
                     custom: AHashMap::new(),
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             };
             self.store.add_node(node)?;
         }
@@ -1302,8 +1316,8 @@ impl ConnectomeBuilder {
                     neurotransmitter: None,
                     custom: AHashMap::new(),
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             };
             self.store.add_node(node)?;
         }
@@ -1339,8 +1353,8 @@ impl ConnectomeBuilder {
                             p_value: None,
                             custom: AHashMap::new(),
                         },
-                        created_at: Utc::now(),
-                        updated_at: Utc::now(),
+                        created_at: OffsetDateTime::now_utc(),
+                        updated_at: OffsetDateTime::now_utc(),
                     };
                     self.store.add_edge(edge)?;
                 }
@@ -1378,8 +1392,8 @@ impl ConnectomeBuilder {
                             p_value: None,
                             custom: AHashMap::new(),
                         },
-                        created_at: Utc::now(),
-                        updated_at: Utc::now(),
+                        created_at: OffsetDateTime::now_utc(),
+                        updated_at: OffsetDateTime::now_utc(),
                     };
                     self.store.add_edge(edge)?;
                 }
@@ -1422,16 +1436,16 @@ mod tests {
             node_type: NodeType::Region,
             label: "Region 1".to_string(),
             attributes: NodeAttributes::default(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
         let node2 = ConnectomeNode {
             id: "node2".to_string(),
             node_type: NodeType::Region,
             label: "Region 2".to_string(),
             attributes: NodeAttributes::default(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
 
         store.add_node(node1).unwrap();
@@ -1446,8 +1460,8 @@ mod tests {
             target: "node2".to_string(),
             edge_type: EdgeType::StructuralTract,
             attributes: EdgeAttributes { weight: 0.5, ..Default::default() },
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
+            updated_at: OffsetDateTime::now_utc(),
         };
         store.add_edge(edge).unwrap();
 
@@ -1524,8 +1538,8 @@ mod tests {
                     node_type: NodeType::Region,
                     label: id.to_string(),
                     attributes: NodeAttributes::default(),
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1537,8 +1551,8 @@ mod tests {
                     target: t.to_string(),
                     edge_type: EdgeType::StructuralTract,
                     attributes: EdgeAttributes::default(),
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1567,8 +1581,8 @@ mod tests {
                     node_type: NodeType::Region,
                     label: id.to_string(),
                     attributes: NodeAttributes::default(),
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1580,8 +1594,8 @@ mod tests {
                     target: t.to_string(),
                     edge_type: EdgeType::StructuralTract,
                     attributes: EdgeAttributes::default(),
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1631,8 +1645,8 @@ mod tests {
                     node_type: NodeType::Region,
                     label: format!("n{i}"),
                     attributes: NodeAttributes::default(),
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1643,8 +1657,8 @@ mod tests {
                     target: format!("n{b}"),
                     edge_type: EdgeType::StructuralTract,
                     attributes: EdgeAttributes { weight: 1.0, ..Default::default() },
-                    created_at: Utc::now(),
-                    updated_at: Utc::now(),
+                    created_at: OffsetDateTime::now_utc(),
+                    updated_at: OffsetDateTime::now_utc(),
                 })
                 .unwrap();
         }
@@ -1777,8 +1791,8 @@ mod tests {
                     coordinates_mni: Some([-24.0, -18.0, -18.0]),
                     ..Default::default()
                 },
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             })
             .unwrap();
 
@@ -1889,8 +1903,8 @@ mod tests {
                 node_type: NodeType::Region,
                 label: "ctx_l".to_string(),
                 attributes: NodeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             })
             .unwrap();
         store
@@ -1899,8 +1913,8 @@ mod tests {
                 node_type: NodeType::Region,
                 label: "hip_l".to_string(),
                 attributes: NodeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             })
             .unwrap();
         store
@@ -1909,8 +1923,8 @@ mod tests {
                 target: "hip_l".to_string(),
                 edge_type: EdgeType::FunctionalConnectivity,
                 attributes: EdgeAttributes::default(),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                created_at: OffsetDateTime::now_utc(),
+                updated_at: OffsetDateTime::now_utc(),
             })
             .unwrap();
 

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -150,10 +150,10 @@ pub struct Subject {
     pub species: String,
     pub strain: Option<String>,
     pub sex: Option<String>,
-    pub date_of_birth: Option<DateTime<Utc>>,
+    pub date_of_birth: Option<OffsetDateTime>,
     pub genotype: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 /// Session entity
@@ -162,11 +162,11 @@ pub struct Session {
     pub id: String,
     pub subject_id: String,
     pub session_type: String,
-    pub start_time: DateTime<Utc>,
-    pub end_time: Option<DateTime<Utc>>,
+    pub start_time: OffsetDateTime,
+    pub end_time: Option<OffsetDateTime>,
     pub description: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 /// Cohort entity
@@ -175,8 +175,8 @@ pub struct Cohort {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 /// Cohort membership
@@ -184,7 +184,7 @@ pub struct Cohort {
 pub struct CohortMembership {
     pub cohort_id: String,
     pub subject_id: String,
-    pub added_at: DateTime<Utc>,
+    pub added_at: OffsetDateTime,
     pub added_by: String,
 }
 
@@ -195,7 +195,7 @@ pub struct DataClassRegistry {
     pub description: String,
     pub requires_irb: bool,
     pub retention_days: Option<i32>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 // Row mapping: column names must match the SELECT/RETURNING lists in the queries below.
@@ -673,7 +673,7 @@ impl CerebrumCore {
         )
         .await?;
 
-        let added_at = Utc::now();
+        let added_at = OffsetDateTime::now_utc();
         let client = self.client().await?;
         let row = client
             .query_one(
@@ -983,8 +983,8 @@ impl CerebrumCore {
         subject_id: &str,
         session_id: &str,
         channel_ids: &[String],
-        start_time: DateTime<Utc>,
-        end_time: DateTime<Utc>,
+        start_time: OffsetDateTime,
+        end_time: OffsetDateTime,
     ) -> Result<QueryResult> {
         self.verify_and_audit(
             token,
@@ -1012,8 +1012,8 @@ impl CerebrumCore {
         subject_id: &str,
         session_id: &str,
         channel_ids: &[String],
-        start_time: DateTime<Utc>,
-        end_time: DateTime<Utc>,
+        start_time: OffsetDateTime,
+        end_time: OffsetDateTime,
         window_ms: u64,
     ) -> Result<QueryResult> {
         self.verify_and_audit(
@@ -1176,7 +1176,7 @@ impl CerebrumCore {
         duration_ms: f32,
         dt_ms: f32,
         parameters: &HashMap<String, f32>,
-        computed_at: DateTime<Utc>,
+        computed_at: OffsetDateTime,
         neuron_voltage_traces: &[Vec<f32>], // [neuron][time]
         lfp: Option<&[f32]>,
         mean_output: Option<f64>,
@@ -1199,7 +1199,7 @@ impl CerebrumCore {
             serde_json::to_value(parameters).context("parameter serialization")?;
         let duration_ms = duration_ms as f64;
         let dt_ms = dt_ms as f64;
-        let output_created_at = Utc::now();
+        let output_created_at = OffsetDateTime::now_utc();
 
         let mut client = self.client().await?;
         let tx = client.transaction().await?;
@@ -1270,7 +1270,7 @@ impl CerebrumCore {
         run_id: &str,
         dt_ms: f32,
         duration_ms: f32,
-        computed_at: DateTime<Utc>,
+        computed_at: OffsetDateTime,
         neuron_voltage_traces: &[Vec<f32>],
         lfp: Option<&[f32]>,
     ) -> Result<(String, String)> {
@@ -1369,7 +1369,7 @@ pub fn write_simulation_trajectories_to_tsdb(
     run_id: &str,
     dt_ms: f32,
     duration_ms: f32,
-    computed_at: DateTime<Utc>,
+    computed_at: OffsetDateTime,
     neuron_voltage_traces: &[Vec<f32>],
     lfp: Option<&[f32]>,
 ) -> Result<(String, String)> {
@@ -1377,7 +1377,7 @@ pub fn write_simulation_trajectories_to_tsdb(
 
     let session = tsdb.start_write(subject_id.to_string(), session_id.to_string())?;
 
-    let base_ns = computed_at.timestamp_nanos_opt().unwrap_or(0);
+    let base_ns = i64::try_from(computed_at.unix_timestamp_nanos()).unwrap_or(0);
     let duration_ns = (duration_ms * 1_000_000.0) as i64;
 
     let mut trajectory_channel_ids = Vec::new();
@@ -1474,7 +1474,7 @@ mod tests {
         .await
         .unwrap();
 
-        let computed_at = Utc::now();
+        let computed_at = OffsetDateTime::now_utc();
         // 2 neurons, 11 samples each (1.0 s @ 100 Hz), plus an LFP proxy of length 11.
         let traces = vec![
             (0..11).map(|i| (i as f32 * 0.1).sin()).collect::<Vec<f32>>(),
@@ -1499,8 +1499,8 @@ mod tests {
         assert!(lfp_key.contains("sim.run1.lfp"));
 
         // Round-trip: query both neuron channels and the LFP channel back.
-        let start = computed_at - chrono::Duration::seconds(5);
-        let end = computed_at + chrono::Duration::seconds(5);
+        let start = computed_at - time::Duration::seconds(5);
+        let end = computed_at + time::Duration::seconds(5);
         let result = tsdb
             .query(
                 "subj1",
