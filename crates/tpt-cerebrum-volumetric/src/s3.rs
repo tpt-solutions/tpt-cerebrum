@@ -15,7 +15,6 @@
 //! paths, query-string APIs, multipart upload, and retries.
 
 use bytes::Bytes;
-use time::OffsetDateTime;
 use hmac::{Hmac, Mac};
 use http::{Method, Request, Uri};
 use http_body_util::{BodyExt, Full};
@@ -23,6 +22,7 @@ use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tpt_cerebrum_tls::TlsConnector;
@@ -127,7 +127,9 @@ impl S3Client {
         let payload_hash = hex::encode(Sha256::digest(&body));
         let now = OffsetDateTime::now_utc();
         let amz_date = now
-            .format(&time::macros::format_description!("[year][month][day]T[hour][minute][second]Z"))
+            .format(&time::macros::format_description!(
+                "[year][month][day]T[hour][minute][second]Z"
+            ))
             .expect("fixed format description");
         let date = now
             .format(&time::macros::format_description!("[year][month][day]"))
