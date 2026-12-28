@@ -154,7 +154,7 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: ./frontend
-          file: Dockerfile.dev
+          file: frontend/Dockerfile.dev
           push: false
           load: true
           tags: tpt-cerebrum/frontend:test
