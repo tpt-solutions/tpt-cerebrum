@@ -32,7 +32,6 @@ allow = [
     "MIT-0",
     "BSD-1-Clause",
     "IJG",
-    "LGPL-2.1-or-later",
 ]
 
 # Grandfathered Apache-2.0-only crates. Each one is a violation of the Apache-only ban. Remove an
