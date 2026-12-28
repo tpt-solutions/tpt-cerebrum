@@ -17,9 +17,9 @@ categories = ["no-std", "embedded", "science::neuroscience"]
 [dependencies]
 # thiserror 1.x unconditionally uses `std::error::Error`; 2.x supports no_std.
 thiserror = { version = "2", default-features = false }
-heapless = { version = "0.7", features = ["serde"] }
+heapless = { version = "0.9", features = ["serde"] }
 serde = { version = "1.0", default-features = false, features = ["derive"] }
-postcard = { version = "1.0", default-features = false, features = ["heapless"] }
+postcard = { version = "1.0", default-features = false, features = ["heapless-v0_9"] }
 # f32::sin/cos/sqrt/powi are std-only; libm supplies them when `std` is off.
 num-traits = { version = "0.2", default-features = false, features = ["libm"] }
 zerocopy = { workspace = true, features = ["derive"] }

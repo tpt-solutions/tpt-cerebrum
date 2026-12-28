@@ -20,7 +20,6 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 sled = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
-config = { workspace = true }
 figment = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }

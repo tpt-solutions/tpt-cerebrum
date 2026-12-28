@@ -18,7 +18,6 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 sha2 = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
-config = { workspace = true }
 figment = { workspace = true }
 tokio = { workspace = true }
 sled = { workspace = true }

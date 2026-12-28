@@ -20,7 +20,6 @@ ed25519-dalek = { workspace = true }
 rand = { workspace = true }
 zeroize = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
-config = { workspace = true }
 figment = { workspace = true }
 
 # Additional

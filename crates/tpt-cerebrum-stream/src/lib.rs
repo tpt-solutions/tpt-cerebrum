@@ -11,7 +11,8 @@
 extern crate alloc;
 
 use heapless::Vec;
-use postcard::{from_bytes, to_vec};
+use postcard::from_bytes;
+use postcard::heapless_v0_9::to_vec;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zerocopy::{AsBytes, FromBytes, FromZeroes};
