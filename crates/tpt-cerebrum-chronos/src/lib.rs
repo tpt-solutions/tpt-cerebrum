@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 use ahash::AHashMap;
 use anyhow::Result;
-use time::OffsetDateTime;
 use rustfft::{num_complex::Complex, FftPlanner};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::OffsetDateTime;
 use tracing::{debug, warn};
 
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
@@ -653,7 +653,7 @@ impl SpikeSorter {
             });
         }
 
-        units.sort_by(|a, b| b.spike_count.cmp(&a.spike_count));
+        units.sort_by_key(|u| std::cmp::Reverse(u.spike_count));
         Ok(units)
     }
 }
