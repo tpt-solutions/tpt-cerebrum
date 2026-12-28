@@ -188,6 +188,7 @@ jobs:
         uses: bufbuild/buf-setup-action@v1
         with:
           version: v1.32.0
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       
       - name: Check Protobuf breaking changes
         run: buf breaking --against '.git#branch=master' --config schemas/buf.yaml
