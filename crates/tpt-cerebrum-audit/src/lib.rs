@@ -7,17 +7,16 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
-use hex;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sled::{Db, IVec};
+use sled::Db;
 use thiserror::Error;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info};
 use uuid::Uuid;
 
 /// Errors for audit operations
@@ -68,6 +67,7 @@ pub struct AuditEvent {
 
 impl AuditEvent {
     /// Create a new audit event
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         actor: String,
         resource_class: String,
@@ -116,6 +116,7 @@ impl AuditEvent {
     }
 
     /// Compute hash for chaining: H(prev_hash || payload)
+    #[allow(clippy::too_many_arguments)]
     fn compute_hash(
         prev_hash: &Option<String>,
         event_id: &str,
@@ -233,6 +234,7 @@ impl AuditLedger {
     }
 
     /// Append an audit event (single choke-point write path)
+    #[allow(clippy::too_many_arguments)]
     pub fn append(
         &self,
         actor: String,
@@ -342,8 +344,8 @@ impl AuditLedger {
         for result in self.db.iter() {
             let (_, value) = result?;
             let event: AuditEvent = serde_json::from_slice(&value)?;
-            let subject_match = subject.map_or(true, |s| event.subject_scope.as_deref() == Some(s));
-            let cohort_match = cohort.map_or(true, |c| event.cohort_scope.as_deref() == Some(c));
+            let subject_match = subject.is_none_or(|s| event.subject_scope.as_deref() == Some(s));
+            let cohort_match = cohort.is_none_or(|c| event.cohort_scope.as_deref() == Some(c));
             if subject_match && cohort_match {
                 events.push(event);
             }
@@ -370,7 +372,7 @@ impl AuditLedger {
         let mut expected_sequence = 1;
 
         for result in self.db.iter() {
-            let (key, value) = result?;
+            let (_key, value) = result?;
             let event: AuditEvent = serde_json::from_slice(&value)?;
 
             // Check sequence continuity
@@ -531,8 +533,8 @@ impl AuditLedger {
         let filtered: Vec<_> = events
             .into_iter()
             .filter(|e| {
-                let subject_match = subject.map_or(true, |s| e.subject_scope.as_deref() == Some(s));
-                let cohort_match = cohort.map_or(true, |c| e.cohort_scope.as_deref() == Some(c));
+                let subject_match = subject.is_none_or(|s| e.subject_scope.as_deref() == Some(s));
+                let cohort_match = cohort.is_none_or(|c| e.cohort_scope.as_deref() == Some(c));
                 subject_match && cohort_match
             })
             .collect();
@@ -594,6 +596,7 @@ impl AuditOutcome {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
             "success" => AuditOutcome::Success,
@@ -889,7 +892,7 @@ mod tests {
         let ledger = AuditLedger::open(dir.path()).unwrap();
 
         // Add several events
-        for i in 1..=5 {
+        for _ in 1..=5 {
             ledger
                 .append(
                     "researcher_1".to_string(),
@@ -927,7 +930,7 @@ mod tests {
         // Corrupt the database directly
         let key = 1u64.to_be_bytes();
         let mut event: AuditEvent =
-            serde_json::from_slice(&ledger.db.get(&key).unwrap().unwrap()).unwrap();
+            serde_json::from_slice(&ledger.db.get(key).unwrap().unwrap()).unwrap();
         event.actor = "tampered".to_string();
         ledger.db.insert(key, serde_json::to_vec(&event).unwrap()).unwrap();
 
@@ -1027,7 +1030,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(denied.outcome, "denied");
-        assert!(denied.event_id.len() > 0);
+        assert!(!denied.event_id.is_empty());
 
         // The denied event is retrievable and chain integrity holds.
         let retrieved = ledger.get(1).unwrap().unwrap();
