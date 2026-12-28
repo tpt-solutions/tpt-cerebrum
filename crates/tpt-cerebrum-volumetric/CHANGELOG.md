@@ -24,6 +24,8 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 ### Changed
 
 - Volumetric updates and the platform-runnable storage fixes.
+- S3 access uses `object_store` with the shared HTTPS setup from `tpt-cerebrum-tls`. The unused AWS SDK dependencies (`aws-config`, `aws-sdk-s3`) are removed.
+- The `MINIO_*` environment variables configure the store when the API builds it.
 
 ### Known gaps
 

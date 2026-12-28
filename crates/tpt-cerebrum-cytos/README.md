@@ -34,7 +34,7 @@ Both paths fill the same in-memory model, so storage, the cross-scale join and g
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-connectome-store`, `-capability`, `-audit`, `-harmonize`.
-- External: `csv`, `ndarray`, `nalgebra`, `serde_json`, `chrono`, `uuid`, `tokio`, and optionally `hdf5` 0.8.
+- External: `csv`, `ndarray`, `serde_json`, `chrono`, `uuid`, `tokio`, and optionally `hdf5` 0.8.
 
 ## Testing
 

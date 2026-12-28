@@ -46,7 +46,7 @@ let outcome = ingest(Path::new("sub-01_T1w.nii.gz"), Some(Path::new("quarantine"
 ## Dependencies
 
 - Workspace: none.
-- External: `nifti` 0.5, `dicom` 0.10, `nalgebra`, `ndarray`, `image` 0.24, `chrono`, `uuid`, `tokio`, `parking_lot`.
+- External: `nifti` 0.5, `dicom` 0.10, `tpt-math-linalg-fixed`, `ndarray`, `image` 0.24, `chrono`, `uuid`, `tokio`, `parking_lot`.
 
 ## Testing
 

@@ -42,8 +42,8 @@ Build `VolumetricConfig` from your environment. Check `src/lib.rs` for its field
 
 ## Dependencies
 
-- Workspace: none.
-- External: `object_store` 0.10, `aws-config`, `aws-sdk-s3`, `zip` 0.6, `nifti`, `dicom`, `zstd`, `lz4_flex`, `flate2`, `blake3`, `sha2`, `hex`, `tempfile`, `tokio`, `bytes`.
+- Workspace: `tpt-cerebrum-tls` (TLS for S3 connections).
+- External: `object_store` 0.10, `zip` 0.6, `nifti`, `dicom`, `zstd`, `lz4_flex`, `flate2`, `blake3`, `sha2`, `hex`, `tempfile`, `tokio`, `bytes`.
 
 ## Testing
 

@@ -56,7 +56,7 @@ Appends go through `append_event`, which is async. Queries include `get`, `range
 cargo test -p tpt-cerebrum-audit
 ```
 
-The tests include a security case for unauthorized query attempts and a regression test for concurrent appends. Property tests use `proptest`, and benchmarks use `criterion`.
+The tests include a security case for unauthorized query attempts and a regression test for concurrent appends. Property tests use `proptest`.
 
 ## Known limitations
 

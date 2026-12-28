@@ -27,7 +27,7 @@ Phase 1. Configuration types, result types and the connectivity pipeline are in 
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-connectome-store`, `-capability`, `-audit`.
-- External: `nalgebra`, `sprs`, `petgraph`, `chrono`, `uuid`, `tokio`, `tracing`.
+- External: `tpt-math-linalg-dense`, `sprs`, `petgraph`, `chrono`, `uuid`, `tokio`, `tracing`.
 
 ## Testing
 

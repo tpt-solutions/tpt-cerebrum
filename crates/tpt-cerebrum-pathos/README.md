@@ -33,7 +33,7 @@ The other functions take their inputs as described in `src/`. Check each functio
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-connectome-store`, `-tsdb`, `-volumetric`, `-cytos`, `-capability`, `-audit`.
-- External: `sprs`, `ndarray`, `nalgebra`, `chrono`, `uuid`, `tokio`, `tracing`.
+- External: `sprs`, `ndarray`, `chrono`, `uuid`, `tokio`, `tracing`.
 
 ## Testing
 

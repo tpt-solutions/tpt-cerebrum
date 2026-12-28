@@ -52,7 +52,7 @@ Set the other `SpikeSortingConfig` fields from your recording (sample rate, thre
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-tsdb`, `-stream`, `-capability`, `-audit`.
-- External: `ndarray`, `nalgebra`, `rustfft`, `ahash`, `chrono`, `uuid`, `tokio`.
+- External: `ndarray`, `rustfft`, `ahash`, `chrono`, `uuid`, `tokio`.
 
 ## Testing
 

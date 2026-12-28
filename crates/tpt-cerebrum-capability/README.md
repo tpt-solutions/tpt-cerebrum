@@ -57,7 +57,7 @@ let _example = (DataClass::EegRaw, Action::Read);
 cargo test -p tpt-cerebrum-capability
 ```
 
-Property tests use `proptest`, and benchmarks use `criterion`.
+Property tests use `proptest`.
 
 ## Known limitations
 

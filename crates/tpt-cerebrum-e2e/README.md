@@ -20,7 +20,7 @@ No database, object store or network service is needed.
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-stream`, `-tsdb`, `-dicom`, `-connectome-store`, `-pathos`.
-- External: `nalgebra`, `tempfile`, `chrono`, `tokio` (`macros` and `rt-multi-thread`).
+- External: `tpt-math-linalg-dense`, `tempfile`, `chrono`, `tokio` (`macros` and `rt-multi-thread`).
 
 ## Known limitations
 

@@ -32,7 +32,7 @@ Configuration comes from environment variables:
 | `DATABASE_URL`      | `postgres://postgres:postgres@localhost:5432/cerebrum`  | PostgreSQL connection string for `tpt-cerebrum-core`   |
 | `AUDIT_DATA_DIR`    | `./data/audit.db`                                       | Path of the hash-chained audit ledger                  |
 | `TSDB_DATA_DIR`     | `./data/tsdb`                                           | Directory for time-series chunks                       |
-| `CEREBRUM_ROOT_KEY` | unset, which generates an ephemeral dev key per start   | PEM root key used to sign capability tokens            |
+| `CEREBRUM_ROOT_KEY` | unset, which generates an ephemeral dev key per start   | Base64-encoded Ed25519 root key used to sign capability tokens |
 
 Because the default root key is ephemeral, tokens issued before a restart stop verifying after it. Set `CEREBRUM_ROOT_KEY` for anything that outlives one process.
 

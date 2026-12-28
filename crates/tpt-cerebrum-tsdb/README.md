@@ -55,7 +55,7 @@ Build `channel_metadata` with a `ChannelMetadata` value. Check `src/lib.rs` for 
 cargo test -p tpt-cerebrum-tsdb
 ```
 
-Regression tests cover the duration-triggered flush and the zero-width aggregation window. Property tests use `proptest`, and benchmarks use `criterion`.
+Regression tests cover the duration-triggered flush and the zero-width aggregation window. Property tests use `proptest`.
 
 ## Known limitations
 

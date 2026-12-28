@@ -43,7 +43,7 @@ Check `src/neural_mass.rs` for the units and sampling of the returned trace.
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-connectome-store`, `-tsdb`, `-capability`, `-audit`.
-- External: `ndarray`, `nalgebra`, `sprs`, `rand`, `chrono`, `uuid`, `tokio`, `tracing`.
+- External: `ndarray`, `sprs`, `rand`, `chrono`, `uuid`, `tokio`, `tracing`.
 
 ## Testing
 

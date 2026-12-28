@@ -47,7 +47,7 @@ Check `src/field.rs` for the fields of `Electrode` and the units of `sigma` befo
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-tsdb`, `-stream`, `-volumetric`, `-capability`, `-audit`.
-- External: `ndarray`, `nalgebra`, `serde`, `serde_json`, `chrono`, `uuid`, `tokio`, `tracing`.
+- External: `ndarray`, `tpt-math-linalg-dense`, `serde`, `serde_json`, `chrono`, `uuid`, `tokio`, `tracing`.
 
 ## Testing
 

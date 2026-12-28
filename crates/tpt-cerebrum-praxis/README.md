@@ -42,7 +42,7 @@ Pass population activity as an `ndarray::Array2<f64>` and the target as `Array1<
 ## Dependencies
 
 - Workspace: `tpt-cerebrum-core`, `-tsdb`, `-capability`, `-audit`.
-- External: `ndarray`, `nalgebra`, `anyhow`, `chrono`, `uuid`, `tokio`, `tracing`.
+- External: `ndarray`, `anyhow`, `chrono`, `uuid`, `tokio`, `tracing`.
 
 ## Testing
 

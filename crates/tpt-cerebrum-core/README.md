@@ -32,8 +32,8 @@ The API builds the core at startup. Use this crate directly when you write a new
 
 ## Dependencies
 
-- Workspace: `tpt-cerebrum-connectome-store`, `-tsdb`, `-volumetric`, `-capability`, `-audit`.
-- External: `sqlx` (PostgreSQL, with migrations), `object_store`, `dashmap`, `parking_lot`, `sprs`, `bytes`, `tokio`.
+- Workspace: `tpt-cerebrum-connectome-store`, `-tsdb`, `-volumetric`, `-capability`, `-audit`, `-tls`.
+- External: `tokio-postgres` and `deadpool-postgres` (PostgreSQL), `object_store`, `dashmap`, `parking_lot`, `sprs`, `bytes`, `tokio`, `rustls`. TLS for PostgreSQL comes from `tpt-cerebrum-tls`.
 
 ## Testing
 
@@ -41,7 +41,7 @@ The API builds the core at startup. Use this crate directly when you write a new
 cargo test -p tpt-cerebrum-core
 ```
 
-The project README states that this crate requires a live PostgreSQL, so run its tests against one. `DATABASE_URL` points to that instance. The end-to-end tests in [`tpt-cerebrum-e2e`](../tpt-cerebrum-e2e/README.md) avoid this crate, so they run without a database.
+This crate requires a live PostgreSQL, so run its tests against one. `DATABASE_URL` points to that instance. The end-to-end tests in [`tpt-cerebrum-e2e`](../tpt-cerebrum-e2e/README.md) avoid this crate, so they run without a database.
 
 ## Known limitations
 

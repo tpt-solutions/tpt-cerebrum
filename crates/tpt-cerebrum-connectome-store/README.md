@@ -41,7 +41,7 @@ let metrics = store.compute_metrics()?;
 ## Dependencies
 
 - Workspace: none.
-- External: `sprs`, `petgraph`, `nalgebra`, `ndarray`, `sled`, `blake3`, `lz4_flex`, `postcard`, `bincode`, `indexmap`, `smallvec`.
+- External: `sprs`, `petgraph`, `tpt-math-linalg-dense`, `ndarray`, `sled`, `blake3`, `lz4_flex`, `postcard`, `bincode`, `indexmap`, `smallvec`.
 
 ## Testing
 
@@ -49,7 +49,7 @@ let metrics = store.compute_metrics()?;
 cargo test -p tpt-cerebrum-connectome-store
 ```
 
-The tests include macro-scale correctness and performance checkpoints, a cross-scale join correctness test, and a micro-scale load and scale-ceiling check. Property tests use `proptest`, and benchmarks use `criterion`.
+The tests include macro-scale correctness and performance checkpoints, a cross-scale join correctness test, and a micro-scale load and scale-ceiling check. Property tests use `proptest`.
 
 ## Known limitations
 

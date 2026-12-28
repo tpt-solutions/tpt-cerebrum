@@ -28,5 +28,4 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 
 ### Known gaps
 
-- `AggregationType::Percentile` returns the mean. Percentile aggregation is not implemented.
 - The Gorilla-style codec is simplified.

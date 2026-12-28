@@ -12,7 +12,7 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 
 - Ed25519-signed capability tokens with `CapabilityService`, `CapabilityVerifier`, `CapabilityToken` and `RootKeyPair`.
 - `DataClass` (16 variants) and `Action` (7 variants) for scoping tokens to research data classes.
-- Nonce-based `RevocationList`.
+- Nonce-based `RevocationList`, with `is_empty` alongside `len`.
 - `CapabilityError` for issuance, attenuation and verification failures.
 
 ### Changed

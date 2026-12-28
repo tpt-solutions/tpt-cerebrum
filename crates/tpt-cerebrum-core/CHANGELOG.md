@@ -22,6 +22,7 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 - Core tables and migration runner added in the Phase 0 and Phase 1 data-layer work.
 - Cross-scale join replaced the earlier same-hemisphere stub (Phase 2 and Phase 4 preparation).
 - Storage correctness fixes in the platform-runnable commit.
+- The relational layer moved from `sqlx` to `tokio-postgres` with `deadpool-postgres` pooling. Connections use the shared TLS setup in `tpt-cerebrum-tls`.
 
 ### Known gaps
 

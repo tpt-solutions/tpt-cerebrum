@@ -23,8 +23,11 @@ No release has been tagged yet. Entries below describe the crate's state on `mas
 
 - **Breaking:** the HTTP layer is hyper 1.x with a small in-crate router (`src/web.rs`) instead of axum. axum depended on `sync_wrapper`, which is Apache-2.0 only. Handlers, routes and JSON shapes are unchanged.
 - The API no longer depends on `axum`, `tower`, `tower-http` or `axum-test`.
-
-
-- Storage correctness fixes and a consolidated deployment path, so the API process is the single runnable service (most recent platform commit).
-- Spike-sorting endpoint wired to `tpt-cerebrum-chronos`; time-series sync issues in the backing store fixed.
+- The API is the single runnable service: the binary opens every domain module and serves the router from one process, alongside PostgreSQL and MinIO.
+- Spike-sorting endpoint wired to `tpt-cerebrum-chronos`.
 - Federation and soma endpoints added in Phase 4 preparation work.
+
+### Fixed
+
+- Time-series sync issues in the backing store, which the spike-sorting endpoint exposed, are fixed.
+- Storage correctness fixes from the platform-runnable work.

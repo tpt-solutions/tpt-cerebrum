@@ -114,7 +114,7 @@ cargo run -p tpt-cerebrum-api --bin tpt-cerebrum-api
 | `DATABASE_URL`      | `postgres://postgres:postgres@localhost:5432/cerebrum` | PostgreSQL connection string |
 | `AUDIT_DATA_DIR`    | `./data/audit.db`                            | Hash-chained audit ledger path       |
 | `TSDB_DATA_DIR`     | `./data/tsdb`                                | Time-series chunk directory          |
-| `CEREBRUM_ROOT_KEY` | _(unset → ephemeral dev key per start)_     | PEM root key for capability tokens   |
+| `CEREBRUM_ROOT_KEY` | _(unset → ephemeral dev key per start)_     | Base64-encoded Ed25519 root key for capability tokens |
 | `MINIO_*`           | `minioadmin` / `localhost:9000`              | Volumetric object store              |
 
 ## End-to-end example
@@ -158,6 +158,7 @@ Dual deployment paths are maintained in parity:
 | Crate                        | Responsibility                                         |
 |------------------------------|-------------------------------------------------------|
 | `tpt-cerebrum-core`          | Shared data-access layer (Postgres + stores + security) |
+| `tpt-cerebrum-tls`           | Shared TLS client config (pure-Rust rustls provider)   |
 | `tpt-cerebrum-capability`    | Ed25519 capability tokens, attenuation, revocation     |
 | `tpt-cerebrum-audit`         | Append-only hash-chained audit ledger                 |
 | `tpt-cerebrum-connectome-store` | Sparse-graph engine (macro + micro connectome)    |
@@ -168,6 +169,7 @@ Dual deployment paths are maintained in parity:
 | `tpt-cerebrum-nexus`         | Macro-structure: tractography + functional connectivity |
 | `tpt-cerebrum-chronos`       | Temporal dynamics: spike-sorting, LFP, ERP            |
 | `tpt-cerebrum-cytos`         | Single-cell / spatial transcriptomics                 |
+| `tpt-cerebrum-harmonize`     | Gene-symbol and cell-type label normalization         |
 | `tpt-cerebrum-simulacrum`    | Biophysical / neural-mass simulation                  |
 | `tpt-cerebrum-praxis`        | Behavioral / psychometric + decoding                  |
 | `tpt-cerebrum-pathos`        | Translational pathology models                        |
