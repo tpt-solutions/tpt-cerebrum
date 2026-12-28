@@ -10,30 +10,25 @@ readme = "README.md"
 keywords = ["no-std", "embedded", "bci", "eeg", "neuropixels"]
 categories = ["no-std", "embedded", "science::neuroscience"]
 
+# Dependencies must not pull in `std` unless the `std` feature is enabled,
+# because the crate is built for bare-metal targets (thumbv7em-none-eabihf)
+# with `--no-default-features`. Workspace dependencies inherit their default
+# features, so the no_std-relevant ones are declared locally.
 [dependencies]
-thiserror = { workspace = true }
-anyhow = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-chrono = { workspace = true }
-uuid = { workspace = true }
-heapless = { workspace = true }
-embedded-hal = { workspace = true }
-embassy-sync = { workspace = true }
-postcard = { workspace = true }
-bincode = { version = "1.3", features = [] }
+# thiserror 1.x unconditionally uses `std::error::Error`; 2.x supports no_std.
+thiserror = { version = "2", default-features = false }
+heapless = { version = "0.7", features = ["serde"] }
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+postcard = { version = "1.0", default-features = false, features = ["heapless"] }
+# f32::sin/cos/sqrt/powi are std-only; libm supplies them when `std` is off.
+num-traits = { version = "0.2", default-features = false, features = ["libm"] }
 zerocopy = { workspace = true, features = ["derive"] }
-bytemuck = { workspace = true }
-ndarray = { workspace = true }
-rustfft = { workspace = true }
-num-traits = { workspace = true }
-num-complex = { workspace = true }
-serde-big-array = "0.5"
-crc32fast = "1"
+serde-big-array = { version = "0.5", default-features = false }
+crc32fast = { version = "1", default-features = false }
 
 [dev-dependencies]
 proptest = { workspace = true }
 
 [features]
 default = ["std"]
-std = []
+std = ["serde/std", "thiserror/std", "postcard/use-std"]

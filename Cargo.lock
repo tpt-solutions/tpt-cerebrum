@@ -1776,24 +1776,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d"
 
 [[package]]
-name = "embassy-sync"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c86460434eb3defd987d872ecc1b8bc6a106a6770232180589a892721b5d8446"
-dependencies = [
- "cfg-if",
- "critical-section",
- "futures-util",
- "heapless",
-]
-
-[[package]]
-name = "embedded-hal"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
-
-[[package]]
 name = "embedded-io"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5743,25 +5725,14 @@ dependencies = [
 name = "tpt-cerebrum-stream"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "bincode",
- "bytemuck",
- "chrono",
  "crc32fast",
- "embassy-sync",
- "embedded-hal",
  "heapless",
- "ndarray 0.15.6",
- "num-complex 0.4.6",
  "num-traits",
  "postcard",
  "proptest",
- "rustfft",
  "serde",
  "serde-big-array",
- "serde_json",
- "thiserror 1.0.69",
- "uuid",
+ "thiserror 2.0.19",
  "zerocopy 0.7.35",
 ]
 

@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zerocopy::{AsBytes, FromBytes, FromZeroes};
 
+// Float math (sqrt, sin, cos, powi) is inherent on std targets; without std it
+// comes from the trait provided by num-traits (libm backend).
+#[cfg(not(feature = "std"))]
+use num_traits::Float;
+
 /// Errors for stream operations
 #[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamError {
