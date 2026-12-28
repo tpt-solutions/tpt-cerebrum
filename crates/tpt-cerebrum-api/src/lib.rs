@@ -21,9 +21,7 @@ use uuid::Uuid;
 
 use tpt_cerebrum_audit::{AuditEvent, AuditLedger, AuditOutcome};
 use tpt_cerebrum_capability::{Action, CapabilityVerifier, ResourceClass, Scope};
-use tpt_cerebrum_chronos::{
-    ChronosModule, ErpResult, LfpAnalysisResult, SpikeSortingResult,
-};
+use tpt_cerebrum_chronos::{ChronosModule, ErpResult, LfpAnalysisResult, SpikeSortingResult};
 use tpt_cerebrum_connectome_store::{
     ConnectomeEdge, ConnectomeNode, ConnectomeStore, EdgeType, GraphMetrics as StoreGraphMetrics,
     NodeType, Subgraph,

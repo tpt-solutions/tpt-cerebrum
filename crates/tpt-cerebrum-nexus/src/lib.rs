@@ -19,8 +19,7 @@ use tpt_math_linalg_dense::DMatrix;
 use tracing::{debug, info, warn};
 
 use tpt_cerebrum_connectome_store::{
-    ConnectomeEdge, ConnectomeNode, EdgeAttributes, EdgeType, GraphMetrics, NodeType,
-    Subgraph,
+    ConnectomeEdge, ConnectomeNode, EdgeAttributes, EdgeType, GraphMetrics, NodeType, Subgraph,
 };
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
 

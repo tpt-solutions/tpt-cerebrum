@@ -274,9 +274,7 @@ impl VolumetricStore {
         let index = self.metadata_index.read();
         index
             .values()
-            .filter(|m| {
-                m.subject_id == subject_id && session_id.is_none_or(|s| m.session_id == s)
-            })
+            .filter(|m| m.subject_id == subject_id && session_id.is_none_or(|s| m.session_id == s))
             .cloned()
             .collect()
     }

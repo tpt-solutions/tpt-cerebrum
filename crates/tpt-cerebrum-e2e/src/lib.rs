@@ -12,7 +12,6 @@
 //! These tests deliberately avoid `tpt-cerebrum-core` (which requires a live
 //! Postgres) so they run in CI without external services.
 
-
 #[cfg(test)]
 use chrono::Utc;
 #[cfg(test)]

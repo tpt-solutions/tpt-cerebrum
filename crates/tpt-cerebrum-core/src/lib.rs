@@ -25,9 +25,7 @@ use tpt_cerebrum_connectome_store::{
     ConnectomeEdge, ConnectomeNode, EdgeType, GraphMetrics, NodeType, Subgraph,
 };
 pub mod cross_scale;
-use tpt_cerebrum_tsdb::{
-    ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb, TsdbConfig,
-};
+use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType, QueryResult, TimeSeriesDb, TsdbConfig};
 use tpt_cerebrum_volumetric::{
     VolumetricConfig, VolumetricFormat, VolumetricMetadata, VolumetricStore,
 };

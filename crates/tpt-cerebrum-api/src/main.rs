@@ -64,7 +64,6 @@ fn volumetric_config_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Vol
     config
 }
 
-
 /// Build the PostgreSQL-backed [`CerebrumCore`], running migrations.
 ///
 /// Kept as a standalone function so the startup retry loop in [`main`] can call

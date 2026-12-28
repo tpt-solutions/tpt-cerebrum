@@ -18,9 +18,7 @@ use thiserror::Error;
 use tracing::{debug, warn};
 
 use tpt_cerebrum_core::{AuditOutcome, CapabilityToken, CerebrumCore};
-use tpt_cerebrum_stream::{
-    ChannelConfig, ChannelUnit, SamplePacket,
-};
+use tpt_cerebrum_stream::{ChannelConfig, ChannelUnit, SamplePacket};
 use tpt_cerebrum_tsdb::{ChannelMetadata, ChannelType};
 
 /// Errors for chronos operations
@@ -713,7 +711,14 @@ impl ChronosModule {
             match (&self.lfp_config.reference_channel, self.lfp_config.compute_coherence) {
                 (Some(reference), true) => {
                     let reference_result = tsdb
-                        .query(subject_id, session_id, std::slice::from_ref(reference), start, end, false)
+                        .query(
+                            subject_id,
+                            session_id,
+                            std::slice::from_ref(reference),
+                            start,
+                            end,
+                            false,
+                        )
                         .await?;
                     match reference_result.get_channel(reference) {
                         Some((_, ref_values)) => Some(CoherenceResult {
@@ -813,8 +818,11 @@ impl SpectralAnalyzer {
             for (i, val) in buffer.iter().take(n_bins).enumerate() {
                 // Double all bins except DC and (for even N) Nyquist, since the
                 // one-sided spectrum folds the negative frequencies in.
-                let fold =
-                    if i == 0 || (window_size.is_multiple_of(2) && i == n_bins - 1) { 1.0 } else { 2.0 };
+                let fold = if i == 0 || (window_size.is_multiple_of(2) && i == n_bins - 1) {
+                    1.0
+                } else {
+                    2.0
+                };
                 psd_accum[i] += fold * val.norm_sqr() * scale;
             }
             window_count += 1;
